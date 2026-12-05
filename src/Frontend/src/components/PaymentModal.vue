@@ -1,10 +1,15 @@
 <template>
-  <v-dialog :model-value="modelValue" max-width="500" persistent>
+  <v-dialog :model-value="modelValue" max-width="520" persistent>
     <v-card color="surface" class="rounded-xl pa-2" border>
       <v-card-title class="d-flex align-center justify-space-between pt-4 px-4">
         <div class="d-flex align-center">
           <v-icon icon="mdi-shield-check" color="success" size="24" class="mr-2"></v-icon>
-          <span class="text-h6 font-weight-bold text-white">{{ $t('payment.title') }}</span>
+          <div>
+            <span class="text-h6 font-weight-bold text-white">{{ $t('payment.title') }}</span>
+            <div v-if="orderId > 0" class="text-caption text-grey">
+              {{ $t('payment.orderRef', { id: orderId }) }}
+            </div>
+          </div>
         </div>
         <v-btn icon="mdi-close" variant="text" size="small" :disabled="processing" @click="$emit('cancel')"></v-btn>
       </v-card-title>
@@ -37,10 +42,11 @@
           <v-text-field
             v-model="cardNumber"
             :label="$t('payment.cardNumber')"
-            placeholder="4242 •••• •••• 4242"
+            placeholder="4242 4242 4242 4242"
             prepend-inner-icon="mdi-credit-card-outline"
             variant="outlined"
             density="compact"
+            maxlength="23"
             class="mb-3"
           ></v-text-field>
 
@@ -52,15 +58,17 @@
                 placeholder="12/28"
                 variant="outlined"
                 density="compact"
+                maxlength="5"
               ></v-text-field>
             </v-col>
             <v-col cols="6">
               <v-text-field
                 v-model="cardCvv"
                 :label="$t('payment.cvv')"
-                placeholder="123"
+                placeholder="789"
                 variant="outlined"
                 density="compact"
+                maxlength="4"
               ></v-text-field>
             </v-col>
           </v-row>
@@ -87,9 +95,15 @@
           {{ $t('payment.transferDesc') }}
         </div>
 
-        <div v-if="errorMessage" class="text-caption text-error font-weight-bold mt-2">
+        <v-alert
+          v-if="errorMessage"
+          type="error"
+          variant="tonal"
+          density="compact"
+          class="mt-3 text-caption"
+        >
           {{ errorMessage }}
-        </div>
+        </v-alert>
       </v-card-text>
 
       <v-card-actions class="px-4 pb-4">
@@ -112,21 +126,24 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useOrderStore } from '@/stores/orderStore';
 
 const props = defineProps<{
   modelValue: boolean;
   orderId: number;
   amount: number;
+  initialMethod?: string;
 }>();
 
 const emit = defineEmits<{
-  (e: 'success', txId: string): void;
+  (e: 'success', payload: { transactionId: string; paymentMethod: string; trackingNumber?: string }): void;
   (e: 'cancel'): void;
 }>();
 
 const { t } = useI18n();
+const orderStore = useOrderStore();
 
 const selectedMethod = ref<'Card' | 'Blik' | 'Transfer'>('Card');
 const cardNumber = ref('4242 4242 4242 4242');
@@ -136,21 +153,59 @@ const blikCode = ref('777888');
 const processing = ref(false);
 const errorMessage = ref('');
 
+watch(
+  () => [props.modelValue, props.initialMethod],
+  ([open, method]) => {
+    if (open) {
+      errorMessage.value = '';
+      if (method === 'Card' || method === 'Blik' || method === 'Transfer') {
+        selectedMethod.value = method;
+      }
+    }
+  },
+  { immediate: true }
+);
+
 async function submitPayment() {
   errorMessage.value = '';
 
   if (selectedMethod.value === 'Blik') {
-    if (!/^\d{6}$/.test(blikCode.value)) {
+    if (!/^\d{6}$/.test(blikCode.value.trim())) {
       errorMessage.value = t('payment.blikValidation');
+      return;
+    }
+  } else if (selectedMethod.value === 'Card') {
+    const digitsOnly = cardNumber.value.replace(/[\s-]/g, '');
+    const validCard = /^\d{13,19}$/.test(digitsOnly);
+    const validExpiry = /^(0[1-9]|1[0-2])\/\d{2}$/.test(cardExpiry.value.trim());
+    const validCvv = /^\d{3,4}$/.test(cardCvv.value.trim());
+    if (!validCard || !validExpiry || !validCvv) {
+      errorMessage.value = t('payment.cardValidation');
       return;
     }
   }
 
   processing.value = true;
-  await new Promise(r => setTimeout(r, 900));
+  try {
+    const res = await orderStore.processPayment({
+      orderId: props.orderId,
+      amount: props.amount,
+      paymentMethod: selectedMethod.value,
+      cardNumber: selectedMethod.value === 'Card' ? cardNumber.value.trim() : undefined,
+      cardExpiry: selectedMethod.value === 'Card' ? cardExpiry.value.trim() : undefined,
+      cardCvv: selectedMethod.value === 'Card' ? cardCvv.value.trim() : undefined,
+      blikCode: selectedMethod.value === 'Blik' ? blikCode.value.trim() : undefined
+    });
 
-  processing.value = false;
-  const mockTxId = `TX-${Date.now().toString(36).toUpperCase()}`;
-  emit('success', mockTxId);
+    emit('success', {
+      transactionId: res.transactionId,
+      paymentMethod: selectedMethod.value,
+      trackingNumber: res.trackingNumber
+    });
+  } catch (err: any) {
+    errorMessage.value = err.message || t('errors.paymentError');
+  } finally {
+    processing.value = false;
+  }
 }
 </script>

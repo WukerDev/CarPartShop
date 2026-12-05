@@ -117,7 +117,34 @@ if ($Database -eq "sqlite") {
     Set-Content -Path (Join-Path $outputPath "appsettings.json") -Value $configContent -Encoding UTF8
     Write-Host "Skonfigurowano bezobsługową bazę SQLite (plik App_Data/carpartshop.db)." -ForegroundColor Green
 } else {
-    Write-Host "Wybrano MS SQL Server. Pamiętaj podmienić ConnectionString w appsettings.json na podany przez Somee!" -ForegroundColor Yellow
+    $configContent = @"
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning",
+      "Microsoft.EntityFrameworkCore": "Warning"
+    }
+  },
+  "AllowedHosts": "*",
+  "DatabaseProvider": "SqlServer",
+  "ConnectionStrings": {
+    "DefaultConnection": "Workstation ID=YOUR_DB.mssql.somee.com;packet size=4096;user id=YOUR_USER;pwd=YOUR_PASSWORD;data source=YOUR_DB.mssql.somee.com;persist security info=False;initial catalog=YOUR_DB;TrustServerCertificate=True"
+  },
+  "Authentication": {
+    "Authority": "",
+    "Audience": "account",
+    "RequireHttpsMetadata": false
+  }
+}
+"@
+    Set-Content -Path (Join-Path $outputPath "appsettings.json") -Value $configContent -Encoding UTF8
+    Write-Host "Skonfigurowano szablon MS SQL Server w appsettings.json. Podmień ConnectionString na dane z panelu Somee!" -ForegroundColor Yellow
+}
+
+$devConfigPath = Join-Path $outputPath "appsettings.Development.json"
+if (Test-Path $devConfigPath) {
+    Remove-Item $devConfigPath -Force
 }
 
 # 5. Krok: Tworzenie archiwum ZIP

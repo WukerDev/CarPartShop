@@ -1,6 +1,6 @@
 {
   "realm": "carpartshop",
-  "displayName": "CarPartShop Keycloak Realm",
+  "displayName": "AutoParts Pro Keycloak Realm",
   "enabled": true,
   "sslRequired": "none",
   "registrationAllowed": true,
@@ -29,7 +29,7 @@
   "clients": [
     {
       "clientId": "carpartshop-frontend",
-      "name": "CarPartShop Frontend Client",
+      "name": "AutoParts Pro Frontend Client",
       "enabled": true,
       "publicClient": true,
       "directAccessGrantsEnabled": true,
@@ -46,16 +46,32 @@
         "*"
       ],
       "protocol": "openid-connect",
-      "fullScopeAllowed": true
+      "fullScopeAllowed": true,
+      "protocolMappers": [
+        {
+          "name": "realm-roles-mapper",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "roles",
+            "jsonType.label": "String"
+          }
+        }
+      ]
     }
   ],
   "users": [
     {
       "username": "admin",
       "enabled": true,
-      "email": "admin@carpartshop.local",
-      "firstName": "Admin",
-      "lastName": "Sklepu",
+      "email": "admin@autopartspro.pl",
+      "firstName": "Administrator",
+      "lastName": "AutoParts Pro",
       "emailVerified": true,
       "credentials": [
         {
@@ -66,6 +82,25 @@
       ],
       "realmRoles": [
         "admin",
+        "customer",
+        "default-roles-carpartshop"
+      ]
+    },
+    {
+      "username": "klient",
+      "enabled": true,
+      "email": "jan.kowalski@autopartspro.pl",
+      "firstName": "Jan",
+      "lastName": "Kowalski",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "klient123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
         "customer",
         "default-roles-carpartshop"
       ]

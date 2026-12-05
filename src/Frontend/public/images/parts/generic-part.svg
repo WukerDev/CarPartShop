@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240" fill="none">
+  <rect width="320" height="240" fill="#F8FAFC"/>
+  <circle cx="160" cy="112" r="64" fill="#E2E8F0" stroke="#475569" stroke-width="6"/>
+  <circle cx="160" cy="112" r="44" fill="#CBD5E1" stroke="#64748B" stroke-width="3" stroke-dasharray="10 6"/>
+  <circle cx="160" cy="112" r="18" fill="#0F172A"/>
+  <circle cx="160" cy="112" r="7" fill="#2DD4BF"/>
+  <path d="M202 62 C222 76 232 98 228 124 L208 118 C210 100 203 86 190 76 Z" fill="#EF4444"/>
+  <text x="160" y="206" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="14" fill="#334155">AUTOPARTS PRO OEM</text>
+</svg>

@@ -33,14 +33,6 @@
         </v-btn>
         <v-btn
           variant="text"
-          prepend-icon="mdi-card-account-details-outline"
-          to="/profile"
-          class="text-none font-weight-bold text-primary"
-        >
-          {{ $t('navbar.userPanel') }}
-        </v-btn>
-        <v-btn
-          variant="text"
           prepend-icon="mdi-history"
           to="/orders"
           class="text-none"
@@ -56,18 +48,22 @@
           {{ $t('navbar.returns') }}
         </v-btn>
         <v-btn
-          variant="text"
-          prepend-icon="mdi-heart-outline"
-          to="/wishlist"
-          class="text-none"
+          v-if="authStore.isAdmin"
+          variant="tonal"
+          color="secondary"
+          prepend-icon="mdi-shield-crown-outline"
+          to="/admin"
+          class="text-none font-weight-bold ml-1"
+          rounded="lg"
+          size="small"
         >
-          {{ $t('navbar.wishlist') }}
+          {{ $t('navbar.adminPanel') }}
         </v-btn>
       </div>
 
       <v-spacer></v-spacer>
 
-      <div class="d-none d-sm-flex align-center mr-4" style="flex: 1; max-width: 440px;">
+      <div class="d-none d-sm-flex align-center mr-4" style="flex: 1; max-width: 400px;">
         <v-text-field
           v-model="catalogStore.searchQuery"
           :placeholder="$t('navbar.searchPlaceholder')"
@@ -79,15 +75,15 @@
           bg-color="#14272A"
           class="w-100"
           clearable
-          @update:model-value="onSearch"
           @keyup.enter="onSearch"
+          @click:clear="onClearSearch"
         >
           <template #append-inner>
             <v-btn
               color="primary"
               variant="flat"
-              size="default"
-              class="font-weight-bold text-none px-4"
+              size="small"
+              class="font-weight-bold text-none px-3"
               rounded="md"
               elevation="1"
               @click="onSearch"
@@ -105,7 +101,7 @@
             v-bind="props"
             variant="text"
             size="small"
-            class="text-none mr-2 font-weight-bold"
+            class="text-none mr-1 font-weight-bold"
             rounded="lg"
           >
             <v-icon icon="mdi-translate" class="mr-1"></v-icon>
@@ -113,16 +109,10 @@
           </v-btn>
         </template>
         <v-list bg-color="#14272A" elevation="4" rounded="lg">
-          <v-list-item
-            :active="currentLocale === 'pl'"
-            @click="switchLanguage('pl')"
-          >
+          <v-list-item :active="currentLocale === 'pl'" @click="switchLanguage('pl')">
             <v-list-item-title>🇵🇱 {{ $t('common.polish') }}</v-list-item-title>
           </v-list-item>
-          <v-list-item
-            :active="currentLocale === 'en'"
-            @click="switchLanguage('en')"
-          >
+          <v-list-item :active="currentLocale === 'en'" @click="switchLanguage('en')">
             <v-list-item-title>🇬🇧 {{ $t('common.english') }}</v-list-item-title>
           </v-list-item>
         </v-list>
@@ -258,6 +248,7 @@
         variant="text"
         to="/cart"
         class="mr-2"
+        :title="$t('cart.title')"
       >
         <v-badge
           :content="cartStore.itemCount"
@@ -270,17 +261,6 @@
       </v-btn>
 
       <template v-if="authStore.isAuthenticated">
-        <v-btn
-          variant="tonal"
-          color="primary"
-          to="/profile"
-          class="text-none mr-2 font-weight-bold d-none d-lg-flex align-center"
-          rounded="lg"
-        >
-          <v-icon icon="mdi-card-account-details-outline" start></v-icon>
-          <span>{{ $t('navbar.userPanel') }}</span>
-        </v-btn>
-
         <v-menu location="bottom end">
           <template #activator="{ props }">
             <v-btn
@@ -291,8 +271,8 @@
               class="text-none border px-3"
               style="border-color: rgba(45, 212, 191, 0.3) !important;"
             >
-              <v-avatar size="24" color="primary" class="mr-2">
-                <v-icon icon="mdi-account" size="16" color="white"></v-icon>
+              <v-avatar size="24" :color="authStore.isAdmin ? 'secondary' : 'primary'" class="mr-2">
+                <v-icon :icon="authStore.isAdmin ? 'mdi-shield-crown' : 'mdi-account'" size="15" color="white"></v-icon>
               </v-avatar>
               <div class="d-none d-md-flex flex-column text-left mr-1" style="line-height: 1.1;">
                 <span class="text-caption font-weight-bold text-white">{{ authStore.userName }}</span>
@@ -304,10 +284,10 @@
             </v-btn>
           </template>
 
-          <v-list bg-color="#14272A" elevation="6" rounded="xl" min-width="240" class="border py-2" style="border-color: rgba(45, 212, 191, 0.25) !important;">
+          <v-list bg-color="#14272A" elevation="6" rounded="xl" min-width="245" class="border py-2" style="border-color: rgba(45, 212, 191, 0.25) !important;">
             <v-list-item class="mb-1">
               <template #prepend>
-                <v-avatar color="primary" size="36">
+                <v-avatar :color="authStore.isAdmin ? 'secondary' : 'primary'" size="36">
                   <v-icon icon="mdi-account" color="white" size="22"></v-icon>
                 </v-avatar>
               </template>
@@ -318,9 +298,17 @@
             </v-list-item>
             <v-divider class="my-1 border-opacity-25"></v-divider>
             <v-list-item
+              v-if="authStore.isAdmin"
+              to="/admin"
+              prepend-icon="mdi-shield-crown-outline"
+              class="rounded-lg ma-1 bg-surface-variant font-weight-bold text-secondary"
+            >
+              <v-list-item-title class="font-weight-bold">{{ $t('navbar.adminPanel') }}</v-list-item-title>
+            </v-list-item>
+            <v-list-item
               to="/profile"
               prepend-icon="mdi-card-account-details-outline"
-              class="rounded-lg ma-1 bg-surface-variant font-weight-bold text-primary"
+              class="rounded-lg ma-1 font-weight-bold text-primary"
             >
               <v-list-item-title class="font-weight-bold">{{ $t('navbar.userPanel') }}</v-list-item-title>
               <v-list-item-subtitle class="text-caption text-grey">{{ $t('navbar.userPanelSub') }}</v-list-item-subtitle>
@@ -377,20 +365,27 @@
     </div>
 
     <v-list nav class="pa-3">
+      <v-list-item to="/" prepend-icon="mdi-view-grid-outline" rounded="lg" @click="drawer = false">
+        <v-list-item-title class="font-weight-medium">{{ $t('navbar.catalog') }}</v-list-item-title>
+      </v-list-item>
+
       <v-list-item
-        to="/"
-        prepend-icon="mdi-view-grid-outline"
+        v-if="authStore.isAdmin"
+        to="/admin"
+        prepend-icon="mdi-shield-crown-outline"
         rounded="lg"
+        class="bg-surface-variant my-1"
+        color="secondary"
         @click="drawer = false"
       >
-        <v-list-item-title class="font-weight-medium">{{ $t('navbar.catalog') }}</v-list-item-title>
+        <v-list-item-title class="font-weight-bold text-secondary">{{ $t('navbar.adminPanel') }}</v-list-item-title>
       </v-list-item>
 
       <v-list-item
         to="/profile"
         prepend-icon="mdi-card-account-details-outline"
         rounded="lg"
-        class="bg-surface-variant my-1"
+        class="my-1"
         color="primary"
         @click="drawer = false"
       >
@@ -398,30 +393,15 @@
         <v-list-item-subtitle class="text-caption text-grey">{{ $t('navbar.userPanelSub') }}</v-list-item-subtitle>
       </v-list-item>
 
-      <v-list-item
-        to="/orders"
-        prepend-icon="mdi-history"
-        rounded="lg"
-        @click="drawer = false"
-      >
+      <v-list-item to="/orders" prepend-icon="mdi-history" rounded="lg" @click="drawer = false">
         <v-list-item-title class="font-weight-medium">{{ $t('navbar.orders') }}</v-list-item-title>
       </v-list-item>
 
-      <v-list-item
-        to="/returns"
-        prepend-icon="mdi-keyboard-return"
-        rounded="lg"
-        @click="drawer = false"
-      >
+      <v-list-item to="/returns" prepend-icon="mdi-keyboard-return" rounded="lg" @click="drawer = false">
         <v-list-item-title class="font-weight-medium">{{ $t('navbar.returns') }}</v-list-item-title>
       </v-list-item>
 
-      <v-list-item
-        to="/wishlist"
-        prepend-icon="mdi-heart-outline"
-        rounded="lg"
-        @click="drawer = false"
-      >
+      <v-list-item to="/wishlist" prepend-icon="mdi-heart-outline" rounded="lg" @click="drawer = false">
         <v-list-item-title class="font-weight-medium">{{ $t('navbar.wishlist') }}</v-list-item-title>
         <template #append>
           <v-chip v-if="wishlistStore.count > 0" size="x-small" color="pink-darken-1" variant="flat">
@@ -430,12 +410,7 @@
         </template>
       </v-list-item>
 
-      <v-list-item
-        to="/cart"
-        prepend-icon="mdi-cart-outline"
-        rounded="lg"
-        @click="drawer = false"
-      >
+      <v-list-item to="/cart" prepend-icon="mdi-cart-outline" rounded="lg" @click="drawer = false">
         <v-list-item-title class="font-weight-medium">{{ $t('cart.title') }}</v-list-item-title>
         <template #append>
           <v-chip v-if="cartStore.itemCount > 0" size="x-small" color="primary" variant="flat">
@@ -444,11 +419,7 @@
         </template>
       </v-list-item>
 
-      <v-list-item
-        prepend-icon="mdi-bell-outline"
-        rounded="lg"
-        @click="notificationsMenuOpen = true; drawer = false"
-      >
+      <v-list-item prepend-icon="mdi-bell-outline" rounded="lg" @click="notificationsMenuOpen = true; drawer = false">
         <v-list-item-title class="font-weight-medium">{{ $t('notifications.title') }}</v-list-item-title>
         <template #append>
           <v-chip v-if="notificationStore.unreadCount > 0" size="x-small" color="error" variant="flat">
@@ -464,6 +435,7 @@
 import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
+import { setLanguage } from '@/plugins/i18n';
 import { useAuthStore } from '@/stores/authStore';
 import { useCartStore } from '@/stores/cartStore';
 import { useCatalogStore } from '@/stores/catalogStore';
@@ -486,14 +458,18 @@ const currentLocale = computed(() => locale.value);
 const currentLocaleLabel = computed(() => locale.value === 'pl' ? 'PL' : 'EN');
 
 function switchLanguage(lang: 'pl' | 'en') {
-  locale.value = lang;
-  localStorage.setItem('user_language', lang);
+  setLanguage(lang);
 }
 
 function onSearch() {
+  catalogStore.fetchParts();
   if (router.currentRoute.value.path !== '/') {
     router.push('/');
   }
+}
+
+function onClearSearch() {
+  catalogStore.setSearch('', true);
 }
 
 function handleLogout() {
@@ -525,7 +501,8 @@ async function markAndNavigate(notification: AppNotification) {
   }
   if (notification.link) {
     notificationsMenuOpen.value = false;
-    router.push(notification.link);
+    const normalized = notification.link.replace(/^\/portal\/?/, '/');
+    router.push(normalized || '/');
   }
 }
 
@@ -538,9 +515,3 @@ function formatDate(dateStr: string): string {
   }
 }
 </script>
-
-<style scoped>
-.gap-2 {
-  gap: 8px;
-}
-</style>

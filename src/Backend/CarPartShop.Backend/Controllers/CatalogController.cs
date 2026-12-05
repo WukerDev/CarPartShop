@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.SignalR;
@@ -11,6 +12,11 @@ namespace CarPartShop.Backend.Controllers;
 [Route("api/[controller]")]
 public class CatalogController : ControllerBase
 {
+    private static readonly HashSet<string> VagBrands = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "volkswagen", "vw", "audi", "skoda", "seat", "porsche", "cupra"
+    };
+
     private readonly ShopDbContext _dbContext;
     private readonly IHubContext<ShopHub>? _hubContext;
 
@@ -49,41 +55,14 @@ public class CatalogController : ControllerBase
         [FromQuery] bool? inStockOnly,
         [FromQuery] string? carMake,
         [FromQuery] string? carModel,
-        [FromQuery] int? carYear)
+        [FromQuery] int? carYear,
+        [FromQuery] string? sortBy = null)
     {
-        var query = _dbContext.CarParts.Include(p => p.Category).AsQueryable();
+        var query = _dbContext.CarParts.AsQueryable();
 
         if (categoryId.HasValue && categoryId.Value > 0)
         {
             query = query.Where(p => p.CategoryId == categoryId.Value);
-        }
-
-        if (!string.IsNullOrWhiteSpace(carMake))
-        {
-            var makeLower = carMake.Trim().ToLower();
-            var isVw = makeLower == "volkswagen" || makeLower == "vw";
-            query = query.Where(p =>
-                p.Compatibility.ToLower().Contains("uniwersaln") ||
-                p.Compatibility.ToLower().Contains(makeLower) ||
-                (isVw && (p.Compatibility.ToLower().Contains("vw") || p.Compatibility.ToLower().Contains("volkswagen"))));
-        }
-
-        if (!string.IsNullOrWhiteSpace(carModel))
-        {
-            var modelLower = carModel.Trim().ToLower();
-            query = query.Where(p =>
-                p.Compatibility.ToLower().Contains("uniwersaln") ||
-                p.Compatibility.ToLower().Contains(modelLower));
-        }
-
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var s = search.ToLower();
-            query = query.Where(p =>
-                p.Name.ToLower().Contains(s) ||
-                p.PartNumber.ToLower().Contains(s) ||
-                p.Manufacturer.ToLower().Contains(s) ||
-                p.Compatibility.ToLower().Contains(s));
         }
 
         if (minPrice.HasValue && minPrice.Value > 0)
@@ -101,27 +80,138 @@ public class CatalogController : ControllerBase
             query = query.Where(p => p.StockQuantity > 0);
         }
 
-        var totalCount = await query.CountAsync();
-        var parts = await query.OrderBy(p => p.Name).ToListAsync();
+        var categoriesMap = await _dbContext.Categories.ToDictionaryAsync(c => c.Id);
+        var candidates = await query.ToListAsync();
+        foreach (var c in candidates)
+        {
+            if (categoriesMap.TryGetValue(c.CategoryId, out var cat))
+            {
+                c.Category = cat;
+            }
+        }
+
+        // Load vehicle ranges if filtering by vehicle & year
+        List<VehicleModel>? makeVehicles = null;
+        if (!string.IsNullOrWhiteSpace(carMake) && carYear.HasValue && carYear.Value > 1900)
+        {
+            var allVehicles = await _dbContext.Vehicles.ToListAsync();
+            var trimmedMake = carMake.Trim();
+            makeVehicles = allVehicles
+                .Where(v => v.Make.Equals(trimmedMake, StringComparison.OrdinalIgnoreCase) ||
+                            ((trimmedMake.Equals("vw", StringComparison.OrdinalIgnoreCase) || trimmedMake.Equals("volkswagen", StringComparison.OrdinalIgnoreCase)) &&
+                             (v.Make.Equals("vw", StringComparison.OrdinalIgnoreCase) || v.Make.Equals("volkswagen", StringComparison.OrdinalIgnoreCase))))
+                .ToList();
+        }
+
+        IEnumerable<CarPart> filtered = candidates;
+
+        if (!string.IsNullOrWhiteSpace(carMake))
+        {
+            var makeTrimmed = carMake.Trim();
+            var isVw = makeTrimmed.Equals("volkswagen", StringComparison.OrdinalIgnoreCase) ||
+                       makeTrimmed.Equals("vw", StringComparison.OrdinalIgnoreCase);
+            var isVag = VagBrands.Contains(makeTrimmed);
+            var modelTrimmed = string.IsNullOrWhiteSpace(carModel) ? null : carModel.Trim();
+
+            filtered = filtered.Where(p =>
+            {
+                var comp = p.Compatibility ?? "";
+                if (comp.Contains("uniwersaln", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                var matchesMake =
+                    comp.Contains(makeTrimmed, StringComparison.OrdinalIgnoreCase) ||
+                    (isVw && (comp.Contains("vw", StringComparison.OrdinalIgnoreCase) || comp.Contains("volkswagen", StringComparison.OrdinalIgnoreCase))) ||
+                    (isVag && comp.Contains("vag", StringComparison.OrdinalIgnoreCase));
+
+                if (!matchesMake)
+                {
+                    return false;
+                }
+
+                if (modelTrimmed != null)
+                {
+                    // Match full model name or primary model family token (e.g. "Golf VII" or "Golf" when Compatibility says "VAG ... (Golf, Passat)")
+                    var modelMatches = comp.Contains(modelTrimmed, StringComparison.OrdinalIgnoreCase);
+                    if (!modelMatches)
+                    {
+                        var baseToken = modelTrimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+                        if (!string.IsNullOrEmpty(baseToken) && baseToken.Length >= 3 && comp.Contains("vag", StringComparison.OrdinalIgnoreCase))
+                        {
+                            modelMatches = comp.Contains(baseToken, StringComparison.OrdinalIgnoreCase);
+                        }
+                    }
+
+                    if (!modelMatches)
+                    {
+                        return false;
+                    }
+                }
+
+                // Year range check against Vehicles table when seeded
+                if (carYear.HasValue && carYear.Value > 1900 && makeVehicles != null && makeVehicles.Count > 0)
+                {
+                    var yr = carYear.Value;
+                    if (modelTrimmed != null)
+                    {
+                        var modelRows = makeVehicles
+                            .Where(v => v.Model.Equals(modelTrimmed, StringComparison.OrdinalIgnoreCase) ||
+                                        v.Model.Contains(modelTrimmed, StringComparison.OrdinalIgnoreCase))
+                            .ToList();
+
+                        if (modelRows.Count > 0 && !modelRows.Any(v => yr >= v.YearFrom && yr <= v.YearTo))
+                        {
+                            return false;
+                        }
+                    }
+                    else
+                    {
+                        // Only Make + Year selected: ensure compatibility isn't restricted solely to models outside this year
+                        var modelsInYear = makeVehicles.Where(v => yr >= v.YearFrom && yr <= v.YearTo).Select(v => v.Model).ToList();
+                        var modelsOutYear = makeVehicles.Where(v => yr < v.YearFrom || yr > v.YearTo).Select(v => v.Model).ToList();
+
+                        var mentionsAnyActiveModel = modelsInYear.Any(m => comp.Contains(m, StringComparison.OrdinalIgnoreCase));
+                        var mentionsOutdatedModel = modelsOutYear.Any(m => comp.Contains(m, StringComparison.OrdinalIgnoreCase));
+
+                        if (mentionsOutdatedModel && !mentionsAnyActiveModel)
+                        {
+                            return false;
+                        }
+                    }
+                }
+
+                return true;
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var s = search.Trim();
+            filtered = filtered.Where(p =>
+                p.Name.Contains(s, StringComparison.OrdinalIgnoreCase) ||
+                p.PartNumber.Contains(s, StringComparison.OrdinalIgnoreCase) ||
+                p.Manufacturer.Contains(s, StringComparison.OrdinalIgnoreCase) ||
+                p.Compatibility.Contains(s, StringComparison.OrdinalIgnoreCase) ||
+                p.Description.Contains(s, StringComparison.OrdinalIgnoreCase));
+        }
+
+        filtered = (sortBy?.Trim().ToLowerInvariant()) switch
+        {
+            "price_asc" => filtered.OrderBy(p => p.Price).ThenBy(p => p.Name),
+            "price_desc" => filtered.OrderByDescending(p => p.Price).ThenBy(p => p.Name),
+            "rating_desc" => filtered.OrderByDescending(p => p.Rating).ThenBy(p => p.Name),
+            "newest" => filtered.OrderByDescending(p => p.CreatedAt).ThenByDescending(p => p.Id),
+            _ => filtered.OrderBy(p => p.Name)
+        };
+
+        var parts = filtered.ToList();
 
         return Ok(new
         {
-            TotalCount = totalCount,
-            Parts = parts.Select(p => new
-            {
-                p.Id,
-                p.Name,
-                p.PartNumber,
-                p.CategoryId,
-                CategoryName = p.Category?.Name ?? "",
-                p.Manufacturer,
-                Price = (double)p.Price,
-                p.StockQuantity,
-                p.Description,
-                p.Compatibility,
-                p.ImageUrl,
-                p.Rating
-            })
+            TotalCount = parts.Count,
+            Parts = parts.Select(MapPart)
         });
     }
 
@@ -134,21 +224,7 @@ public class CatalogController : ControllerBase
             return NotFound(new { message = $"Część o ID {id} nie została znaleziona." });
         }
 
-        return Ok(new
-        {
-            part.Id,
-            part.Name,
-            part.PartNumber,
-            part.CategoryId,
-            CategoryName = part.Category?.Name ?? "",
-            part.Manufacturer,
-            Price = (double)part.Price,
-            part.StockQuantity,
-            part.Description,
-            part.Compatibility,
-            part.ImageUrl,
-            part.Rating
-        });
+        return Ok(MapPart(part));
     }
 
     [HttpGet("parts/{id:int}/reviews")]
@@ -180,7 +256,11 @@ public class CatalogController : ControllerBase
             return NotFound(new { message = $"Część o ID {id} nie została znaleziona." });
         }
 
-        if (string.IsNullOrWhiteSpace(request.AuthorName) || string.IsNullOrWhiteSpace(request.Comment))
+        var author = !string.IsNullOrWhiteSpace(request.AuthorName)
+            ? request.AuthorName.Trim()
+            : User?.Identity?.Name ?? User?.FindFirst("preferred_username")?.Value ?? "";
+
+        if (string.IsNullOrWhiteSpace(author) || string.IsNullOrWhiteSpace(request.Comment))
         {
             return BadRequest(new { message = "Imię autora oraz treść opinii są wymagane." });
         }
@@ -190,7 +270,7 @@ public class CatalogController : ControllerBase
         var review = new ProductReview
         {
             CarPartId = id,
-            AuthorName = request.AuthorName.Trim(),
+            AuthorName = author,
             Rating = rating,
             Comment = request.Comment.Trim(),
             CreatedAt = DateTime.UtcNow
@@ -215,6 +295,7 @@ public class CatalogController : ControllerBase
         });
     }
 
+    [Authorize(Roles = "admin")]
     [HttpPost("parts")]
     public async Task<IActionResult> CreatePart([FromBody] CreatePartDto dto)
     {
@@ -233,12 +314,12 @@ public class CatalogController : ControllerBase
             Name = dto.Name.Trim(),
             PartNumber = dto.PartNumber.Trim(),
             CategoryId = dto.CategoryId,
-            Manufacturer = dto.Manufacturer.Trim(),
+            Manufacturer = dto.Manufacturer?.Trim() ?? "",
             Price = dto.Price,
             StockQuantity = Math.Max(0, dto.StockQuantity),
-            Description = dto.Description.Trim(),
-            Compatibility = dto.Compatibility.Trim(),
-            ImageUrl = !string.IsNullOrWhiteSpace(dto.ImageUrl) ? dto.ImageUrl.Trim() : "/images/parts/generic-part.jpg",
+            Description = dto.Description?.Trim() ?? "",
+            Compatibility = string.IsNullOrWhiteSpace(dto.Compatibility) ? "Uniwersalny" : dto.Compatibility.Trim(),
+            ImageUrl = !string.IsNullOrWhiteSpace(dto.ImageUrl) ? dto.ImageUrl.Trim() : "/images/parts/generic-part.svg",
             Rating = 5.0,
             CreatedAt = DateTime.UtcNow
         };
@@ -246,28 +327,16 @@ public class CatalogController : ControllerBase
         _dbContext.CarParts.Add(part);
         await _dbContext.SaveChangesAsync();
 
-        if (_hubContext != null)
+        if (_hubContext?.Clients?.All != null)
         {
             await _hubContext.Clients.All.SendAsync("ReceiveStockUpdate", part.Id, part.StockQuantity);
         }
 
-        return CreatedAtAction(nameof(GetPartById), new { id = part.Id }, new
-        {
-            part.Id,
-            part.Name,
-            part.PartNumber,
-            part.CategoryId,
-            CategoryName = category.Name,
-            part.Manufacturer,
-            Price = (double)part.Price,
-            part.StockQuantity,
-            part.Description,
-            part.Compatibility,
-            part.ImageUrl,
-            part.Rating
-        });
+        part.Category = category;
+        return CreatedAtAction(nameof(GetPartById), new { id = part.Id }, MapPart(part));
     }
 
+    [Authorize(Roles = "admin")]
     [HttpPut("parts/{id:int}")]
     public async Task<IActionResult> UpdatePart(int id, [FromBody] UpdatePartDto dto)
     {
@@ -280,7 +349,11 @@ public class CatalogController : ControllerBase
         if (dto.CategoryId.HasValue && dto.CategoryId.Value > 0)
         {
             var cat = await _dbContext.Categories.FindAsync(dto.CategoryId.Value);
-            if (cat != null) part.CategoryId = dto.CategoryId.Value;
+            if (cat != null)
+            {
+                part.CategoryId = dto.CategoryId.Value;
+                part.Category = cat;
+            }
         }
         if (!string.IsNullOrWhiteSpace(dto.Manufacturer)) part.Manufacturer = dto.Manufacturer.Trim();
         if (dto.Price.HasValue && dto.Price.Value > 0) part.Price = dto.Price.Value;
@@ -291,28 +364,15 @@ public class CatalogController : ControllerBase
 
         await _dbContext.SaveChangesAsync();
 
-        if (_hubContext != null)
+        if (_hubContext?.Clients?.All != null)
         {
             await _hubContext.Clients.All.SendAsync("ReceiveStockUpdate", part.Id, part.StockQuantity);
         }
 
-        return Ok(new
-        {
-            part.Id,
-            part.Name,
-            part.PartNumber,
-            part.CategoryId,
-            CategoryName = part.Category?.Name ?? "",
-            part.Manufacturer,
-            Price = (double)part.Price,
-            part.StockQuantity,
-            part.Description,
-            part.Compatibility,
-            part.ImageUrl,
-            part.Rating
-        });
+        return Ok(MapPart(part));
     }
 
+    [Authorize(Roles = "admin")]
     [HttpDelete("parts/{id:int}")]
     public async Task<IActionResult> DeletePart(int id)
     {
@@ -331,6 +391,22 @@ public class CatalogController : ControllerBase
 
         return Ok(new { success = true, message = $"Część {part.Name} została pomyślnie usunięta." });
     }
+
+    private static object MapPart(CarPart p) => new
+    {
+        p.Id,
+        p.Name,
+        p.PartNumber,
+        p.CategoryId,
+        CategoryName = p.Category?.Name ?? "",
+        p.Manufacturer,
+        Price = (double)p.Price,
+        p.StockQuantity,
+        p.Description,
+        p.Compatibility,
+        p.ImageUrl,
+        p.Rating
+    };
 }
 
 public record AddReviewRequest(string AuthorName, int Rating, string Comment);

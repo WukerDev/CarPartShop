@@ -44,28 +44,33 @@ public class OrderGrpcService : OrderService.OrderServiceBase
         var httpContext = context != null ? context.GetHttpContext() : null;
         var userId = httpContext?.User?.Identity?.Name ??
                      httpContext?.User?.FindFirst("preferred_username")?.Value ??
-                     "admin";
+                     "guest";
 
         var requestedPartIds = request.Items.Select(i => i.PartId).ToList();
         var parts = await _dbContext.CarParts
             .Where(p => requestedPartIds.Contains(p.Id))
             .ToDictionaryAsync(p => p.Id);
 
-        decimal totalPrice = 0;
-        var orderItems = new List<OrderItem>();
-
         foreach (var itemReq in request.Items)
         {
-            if (!parts.TryGetValue(itemReq.PartId, out var part))
+            if (!parts.TryGetValue(itemReq.PartId, out var partCheck))
             {
                 throw new RpcException(new Status(StatusCode.NotFound, $"Część o ID {itemReq.PartId} nie istnieje w katalogu."));
             }
 
-            if (part.StockQuantity < itemReq.Quantity)
+            if (partCheck.StockQuantity < itemReq.Quantity)
             {
-                throw new RpcException(new Status(StatusCode.FailedPrecondition, $"Niewystarczająca ilość części '{part.Name}' w magazynie (dostępne: {part.StockQuantity})."));
+                throw new RpcException(new Status(StatusCode.FailedPrecondition, $"Niewystarczająca ilość części '{partCheck.Name}' w magazynie (dostępne: {partCheck.StockQuantity})."));
             }
+        }
 
+        decimal totalPrice = 0;
+        var orderItems = new List<OrderItem>();
+        var stockUpdates = new List<(int PartId, int NewStock)>();
+
+        foreach (var itemReq in request.Items)
+        {
+            var part = parts[itemReq.PartId];
             part.StockQuantity -= itemReq.Quantity;
 
             var itemTotal = part.Price * itemReq.Quantity;
@@ -81,7 +86,7 @@ public class OrderGrpcService : OrderService.OrderServiceBase
                 TotalPrice = itemTotal
             });
 
-            await _hubContext.Clients.All.SendAsync("ReceiveStockUpdate", part.Id, part.StockQuantity);
+            stockUpdates.Add((part.Id, part.StockQuantity));
         }
 
         var order = new Order
@@ -102,6 +107,11 @@ public class OrderGrpcService : OrderService.OrderServiceBase
         _dbContext.Orders.Add(order);
         await _dbContext.SaveChangesAsync();
 
+        foreach (var (partId, newStock) in stockUpdates)
+        {
+            await _hubContext.Clients.All.SendAsync("ReceiveStockUpdate", partId, newStock);
+        }
+
         _logger.LogInformation("Utworzono zamówienie #{OrderId} o wartości {Total} PLN dla klienta {Customer}",
             order.Id, order.TotalPrice, order.CustomerName);
 
@@ -116,20 +126,30 @@ public class OrderGrpcService : OrderService.OrderServiceBase
         var httpContext = context != null ? context.GetHttpContext() : null;
         var currentUserName = httpContext?.User?.Identity?.Name ??
                               httpContext?.User?.FindFirst("preferred_username")?.Value;
+        var isAdmin = httpContext?.User?.IsInRole("admin") == true ||
+                      string.Equals(currentUserName, "admin", StringComparison.OrdinalIgnoreCase);
+
+        if (httpContext != null && string.IsNullOrWhiteSpace(currentUserName))
+        {
+            throw new RpcException(new Status(StatusCode.Unauthenticated, "Wymagane logowanie."));
+        }
 
         var query = _dbContext.Orders
             .Include(o => o.Items)
             .AsQueryable();
 
-        if (!string.IsNullOrWhiteSpace(request.UserId))
+        if (isAdmin)
         {
-            query = query.Where(o => o.UserId == request.UserId);
+            if (!string.IsNullOrWhiteSpace(request.UserId))
+            {
+                query = query.Where(o => o.UserId == request.UserId);
+            }
+            else if (!string.IsNullOrWhiteSpace(request.Email))
+            {
+                query = query.Where(o => o.Email == request.Email);
+            }
         }
-        else if (!string.IsNullOrWhiteSpace(request.Email))
-        {
-            query = query.Where(o => o.Email == request.Email);
-        }
-        else if (!string.IsNullOrWhiteSpace(currentUserName) && !currentUserName.Equals("admin", StringComparison.OrdinalIgnoreCase))
+        else if (!string.IsNullOrWhiteSpace(currentUserName))
         {
             query = query.Where(o => o.UserId == currentUserName);
         }
@@ -177,6 +197,11 @@ public class OrderGrpcService : OrderService.OrderServiceBase
             throw new RpcException(new Status(StatusCode.NotFound, $"Zamówienie o ID {request.OrderId} nie zostało odnalezione."));
         }
 
+        if (order.Status is "Cancelled" or "PendingPayment")
+        {
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, "Nie można zwrócić anulowanego lub nieopłaconego zamówienia."));
+        }
+
         if (order.ReturnStatus == "Approved" || order.ReturnStatus == "Completed")
         {
             throw new RpcException(new Status(StatusCode.FailedPrecondition, "To zamówienie zostało już zwrócone."));
@@ -188,13 +213,14 @@ public class OrderGrpcService : OrderService.OrderServiceBase
         order.ReturnComments = request.Comments;
         order.UpdatedAt = DateTime.UtcNow;
 
+        var stockUpdates = new List<(int PartId, int NewStock)>();
         foreach (var item in order.Items)
         {
             var part = await _dbContext.CarParts.FindAsync(item.CarPartId);
             if (part != null)
             {
                 part.StockQuantity += item.Quantity;
-                await _hubContext.Clients.All.SendAsync("ReceiveStockUpdate", part.Id, part.StockQuantity);
+                stockUpdates.Add((part.Id, part.StockQuantity));
             }
         }
 
@@ -210,6 +236,11 @@ public class OrderGrpcService : OrderService.OrderServiceBase
 
         _dbContext.ReturnRequests.Add(returnReq);
         await _dbContext.SaveChangesAsync();
+
+        foreach (var (partId, newStock) in stockUpdates)
+        {
+            await _hubContext.Clients.All.SendAsync("ReceiveStockUpdate", partId, newStock);
+        }
 
         _logger.LogInformation("Zgłoszono i zaakceptowano zwrot dla zamówienia #{OrderId}. Powód: {Reason}", order.Id, request.Reason);
 

@@ -3,16 +3,23 @@ using System.Security.Cryptography.X509Certificates;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.WebHost.ConfigureKestrel(serverOptions =>
+var configuredUrls = Environment.GetEnvironmentVariable("ASPNETCORE_URLS");
+if (string.IsNullOrWhiteSpace(configuredUrls))
 {
-    var devCert = GenerateDevCertificate();
-    serverOptions.ListenAnyIP(80);
-    serverOptions.ListenAnyIP(5000);
-    serverOptions.ListenAnyIP(443, listenOptions =>
+    builder.WebHost.ConfigureKestrel(serverOptions =>
     {
-        listenOptions.UseHttps(devCert);
+        serverOptions.ListenAnyIP(5000);
+        if (!builder.Environment.IsDevelopment())
+        {
+            var devCert = GenerateDevCertificate();
+            serverOptions.ListenAnyIP(80);
+            serverOptions.ListenAnyIP(443, listenOptions =>
+            {
+                listenOptions.UseHttps(devCert);
+            });
+        }
     });
-});
+}
 
 builder.Services.AddReverseProxy()
     .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"));
@@ -41,11 +48,12 @@ app.Run();
 
 static X509Certificate2 GenerateDevCertificate()
 {
-    var rsa = RSA.Create(2048);
+    using var rsa = RSA.Create(2048);
     var request = new CertificateRequest("cn=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     var sanBuilder = new SubjectAlternativeNameBuilder();
     sanBuilder.AddDnsName("localhost");
     sanBuilder.AddIpAddress(System.Net.IPAddress.Loopback);
     request.CertificateExtensions.Add(sanBuilder.Build());
-    return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(5));
+    using var ephemeral = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(5));
+    return X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pfx), null);
 }

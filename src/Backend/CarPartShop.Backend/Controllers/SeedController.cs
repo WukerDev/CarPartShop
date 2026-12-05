@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using CarPartShop.Backend.Data;
 
@@ -16,6 +17,7 @@ public class SeedController : ControllerBase
         _logger = logger;
     }
 
+    [Authorize(Roles = "admin")]
     [HttpPost]
     public async Task<IActionResult> Seed([FromQuery] bool reset = false)
     {

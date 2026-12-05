@@ -17,6 +17,9 @@ public class ShopDbContext : DbContext
     public DbSet<VehicleModel> Vehicles => Set<VehicleModel>();
     public DbSet<ProductReview> ProductReviews => Set<ProductReview>();
     public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<ShopUser> ShopUsers => Set<ShopUser>();
+    public DbSet<Coupon> Coupons => Set<Coupon>();
+    public DbSet<UserWishlistItem> UserWishlistItems => Set<UserWishlistItem>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -47,9 +50,12 @@ public class ShopDbContext : DbContext
         {
             entity.HasKey(o => o.Id);
             entity.Property(o => o.TotalPrice).HasPrecision(18, 2);
+            entity.Property(o => o.ShippingCost).HasPrecision(18, 2);
             entity.Property(o => o.DiscountAmount).HasPrecision(18, 2);
             entity.Property(o => o.Status).HasMaxLength(50);
             entity.Property(o => o.PaymentMethod).HasMaxLength(50);
+            entity.Property(o => o.TransactionId).HasMaxLength(100);
+            entity.Property(o => o.BuyerNip).HasMaxLength(30);
             entity.Property(o => o.ReturnStatus).HasMaxLength(50);
             entity.Property(o => o.TrackingNumber).HasMaxLength(100);
             entity.Property(o => o.CourierName).HasMaxLength(100);
@@ -80,6 +86,7 @@ public class ShopDbContext : DbContext
         {
             entity.HasKey(r => r.Id);
             entity.Property(r => r.Reason).IsRequired().HasMaxLength(250);
+            entity.Property(r => r.AdminNotes).HasMaxLength(500);
             entity.Property(r => r.Status).HasMaxLength(50);
         });
 
@@ -110,6 +117,44 @@ public class ShopDbContext : DbContext
             entity.Property(n => n.Type).HasMaxLength(50);
             entity.Property(n => n.Link).HasMaxLength(250);
             entity.HasIndex(n => n.CreatedAt);
+        });
+
+        modelBuilder.Entity<ShopUser>(entity =>
+        {
+            entity.HasKey(u => u.Id);
+            entity.Property(u => u.Username).IsRequired().HasMaxLength(64);
+            entity.Property(u => u.Email).IsRequired().HasMaxLength(150);
+            entity.Property(u => u.PasswordHash).IsRequired().HasMaxLength(500);
+            entity.Property(u => u.FullName).HasMaxLength(150);
+            entity.Property(u => u.Phone).HasMaxLength(50);
+            entity.Property(u => u.ShippingAddress).HasMaxLength(300);
+            entity.Property(u => u.PreferredCourier).HasMaxLength(100);
+            entity.Property(u => u.CompanyNip).HasMaxLength(30);
+            entity.Property(u => u.Roles).IsRequired().HasMaxLength(100);
+            entity.HasIndex(u => u.Username).IsUnique();
+            entity.HasIndex(u => u.Email).IsUnique();
+        });
+
+        modelBuilder.Entity<Coupon>(entity =>
+        {
+            entity.HasKey(c => c.Id);
+            entity.Property(c => c.Code).IsRequired().HasMaxLength(50);
+            entity.Property(c => c.Description).IsRequired().HasMaxLength(250);
+            entity.Property(c => c.DiscountPercent).HasPrecision(18, 2);
+            entity.Property(c => c.DiscountFixed).HasPrecision(18, 2);
+            entity.Property(c => c.MinOrderAmount).HasPrecision(18, 2);
+            entity.HasIndex(c => c.Code).IsUnique();
+        });
+
+        modelBuilder.Entity<UserWishlistItem>(entity =>
+        {
+            entity.HasKey(w => w.Id);
+            entity.Property(w => w.UserId).IsRequired().HasMaxLength(100);
+            entity.HasIndex(w => new { w.UserId, w.CarPartId }).IsUnique();
+            entity.HasOne(w => w.CarPart)
+                  .WithMany()
+                  .HasForeignKey(w => w.CarPartId)
+                  .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

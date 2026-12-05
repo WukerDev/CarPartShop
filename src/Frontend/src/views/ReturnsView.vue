@@ -60,18 +60,14 @@
         color="surface"
         class="rounded-xl pa-4 mb-4 border"
       >
-        <div class="d-flex justify-space-between align-center">
+        <div class="d-flex flex-column flex-sm-row justify-space-between align-start align-sm-center gap-3">
           <div>
-            <div class="d-flex align-center mb-1">
-              <span class="text-subtitle-2 font-weight-bold text-white mr-2">
+            <div class="d-flex align-center flex-wrap gap-2 mb-1">
+              <span class="text-subtitle-2 font-weight-bold text-white">
                 {{ $t('orders.orderNum', { id: order.id }) }}
               </span>
-              <v-chip
-                size="small"
-                :color="order.status === 'Returned' ? 'warning' : 'success'"
-                variant="flat"
-              >
-                {{ order.status === 'Returned' ? $t('returns.statusReturned') : $t('returns.statusEligible') }}
+              <v-chip size="small" :color="getReturnBadgeColor(order)" variant="flat" class="font-weight-bold">
+                {{ getReturnBadgeLabel(order) }}
               </v-chip>
             </div>
             <div class="text-caption text-grey">
@@ -84,7 +80,7 @@
 
           <div>
             <v-btn
-              v-if="order.status !== 'Returned'"
+              v-if="isEligible(order)"
               color="warning"
               variant="tonal"
               size="small"
@@ -95,8 +91,11 @@
             >
               {{ $t('returns.returnInHistoryBtn') }}
             </v-btn>
-            <v-chip v-else color="success" size="small" variant="outlined" prepend-icon="mdi-check">
+            <v-chip v-else-if="order.status === 'Returned' || order.returnStatus === 'Approved'" color="success" size="small" variant="outlined" prepend-icon="mdi-check">
               {{ $t('returns.fundsReturned') }}
+            </v-chip>
+            <v-chip v-else-if="order.returnStatus === 'Pending'" color="amber" size="small" variant="tonal" prepend-icon="mdi-clock-outline">
+              {{ $t('returns.statusPending') }}
             </v-chip>
           </div>
         </div>
@@ -117,13 +116,37 @@
 
 <script setup lang="ts">
 import { onMounted } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useOrderStore } from '@/stores/orderStore';
 import { useAuthStore } from '@/stores/authStore';
+import type { Order } from '@/types';
 
+const { t } = useI18n();
 const orderStore = useOrderStore();
 const authStore = useAuthStore();
 
 onMounted(async () => {
-  await orderStore.fetchOrders(authStore.user?.username);
+  await orderStore.fetchOrders(authStore.isAdmin ? undefined : authStore.user?.username);
 });
+
+function isEligible(order: Order): boolean {
+  return !['Cancelled', 'PendingPayment', 'Returned', 'ReturnRequested'].includes(order.status) &&
+         !['Pending', 'Approved', 'Completed'].includes(order.returnStatus);
+}
+
+function getReturnBadgeColor(order: Order): string {
+  if (order.status === 'Returned' || order.returnStatus === 'Approved') return 'warning';
+  if (order.returnStatus === 'Pending' || order.status === 'ReturnRequested') return 'amber-darken-2';
+  if (order.returnStatus === 'Rejected') return 'error';
+  if (order.status === 'Cancelled' || order.status === 'PendingPayment') return 'grey';
+  return 'success';
+}
+
+function getReturnBadgeLabel(order: Order): string {
+  if (order.status === 'Returned' || order.returnStatus === 'Approved') return t('returns.statusReturned');
+  if (order.returnStatus === 'Pending' || order.status === 'ReturnRequested') return t('returns.statusPending');
+  if (order.returnStatus === 'Rejected') return t('returns.statusRejected');
+  if (order.status === 'Cancelled' || order.status === 'PendingPayment') return t('returns.statusNotEligible');
+  return t('returns.statusEligible');
+}
 </script>

@@ -25,6 +25,45 @@ export const useOrderStore = defineStore('orders', {
       }
     },
 
+    async createPendingOrder(customerInfo: {
+      customerName: string;
+      email: string;
+      phone: string;
+      shippingAddress: string;
+      paymentMethod: string;
+      courierName?: string;
+      discountCode?: string;
+      buyerNip?: string;
+    }): Promise<Order> {
+      const cartStore = useCartStore();
+      this.loading = true;
+      this.error = null;
+
+      try {
+        const items = cartStore.items.map(i => ({
+          partId: i.part.id,
+          quantity: i.quantity
+        }));
+
+        const newOrder = await api.createOrder({
+          ...customerInfo,
+          deferPayment: true,
+          discountCode: customerInfo.discountCode || (cartStore.couponCode || undefined),
+          items
+        });
+
+        this.lastCreatedOrder = newOrder;
+        this.orders.unshift(newOrder);
+        cartStore.clearCart();
+        return newOrder;
+      } catch (err: any) {
+        this.error = err.message || i18n.global.t('errors.orderCreateError');
+        throw err;
+      } finally {
+        this.loading = false;
+      }
+    },
+
     async checkout(customerInfo: {
       customerName: string;
       email: string;
@@ -33,6 +72,7 @@ export const useOrderStore = defineStore('orders', {
       paymentMethod: string;
       courierName?: string;
       discountCode?: string;
+      buyerNip?: string;
     }): Promise<Order> {
       const cartStore = useCartStore();
       this.loading = true;
@@ -52,7 +92,6 @@ export const useOrderStore = defineStore('orders', {
 
         this.lastCreatedOrder = newOrder;
         this.orders.unshift(newOrder);
-        cartStore.removeCoupon();
         cartStore.clearCart();
         return newOrder;
       } catch (err: any) {
@@ -63,8 +102,30 @@ export const useOrderStore = defineStore('orders', {
       }
     },
 
+    async processPayment(payload: PaymentPayload) {
+      const res = await api.processPayment(payload);
+      const order = this.orders.find(o => o.id === payload.orderId);
+      if (order && res.success) {
+        order.status = 'Paid';
+        order.paymentMethod = payload.paymentMethod;
+        order.transactionId = res.transactionId;
+        if (res.trackingNumber) {
+          order.trackingNumber = res.trackingNumber;
+        }
+      }
+      if (this.lastCreatedOrder && this.lastCreatedOrder.id === payload.orderId && res.success) {
+        this.lastCreatedOrder.status = 'Paid';
+        this.lastCreatedOrder.paymentMethod = payload.paymentMethod;
+        this.lastCreatedOrder.transactionId = res.transactionId;
+        if (res.trackingNumber) {
+          this.lastCreatedOrder.trackingNumber = res.trackingNumber;
+        }
+      }
+      return res;
+    },
+
     async processMockPayment(payload: PaymentPayload) {
-      return await api.processPayment(payload);
+      return await this.processPayment(payload);
     },
 
     async requestReturn(payload: ReturnRequestPayload) {
@@ -74,9 +135,10 @@ export const useOrderStore = defineStore('orders', {
         const result = await api.requestReturn(payload);
         const order = this.orders.find(o => o.id === payload.orderId);
         if (order) {
-          order.status = 'Returned';
-          order.returnStatus = 'Approved';
+          order.status = result.newStatus || 'Returned';
+          order.returnStatus = result.returnStatus || (order.status === 'Returned' ? 'Approved' : 'Pending');
           order.returnReason = payload.reason;
+          order.returnComments = payload.comments;
         }
         return result;
       } catch (err: any) {
@@ -87,10 +149,31 @@ export const useOrderStore = defineStore('orders', {
       }
     },
 
+    async resolveReturn(orderId: number, approved: boolean, adminNotes?: string) {
+      this.loading = true;
+      this.error = null;
+      try {
+        const updated = await api.resolveReturn(orderId, approved, adminNotes);
+        const idx = this.orders.findIndex(o => o.id === orderId);
+        if (idx !== -1) {
+          this.orders[idx] = updated;
+        }
+        return updated;
+      } catch (err: any) {
+        this.error = err.message || i18n.global.t('errors.returnResolveError');
+        throw err;
+      } finally {
+        this.loading = false;
+      }
+    },
+
     updateOrderStatus(orderId: number, status: string) {
       const order = this.orders.find(o => o.id === orderId);
       if (order) {
         order.status = status;
+        if (status === 'Returned') {
+          order.returnStatus = 'Approved';
+        }
       }
     },
 
@@ -110,7 +193,7 @@ export const useOrderStore = defineStore('orders', {
         }
         return updated;
       } catch (err: any) {
-        this.error = err.message || 'Błąd zmiany statusu zamówienia';
+        this.error = err.message || i18n.global.t('errors.orderStatusError');
         throw err;
       } finally {
         this.loading = false;

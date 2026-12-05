@@ -1,5 +1,18 @@
 import { test, expect } from '@playwright/test';
 
+// Helper generating a structurally valid non-expired JWT for route-guard checks in mocked E2E tests
+function createTestJwt(username: string, roles: string[]): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({
+    sub: '1',
+    preferred_username: username,
+    email: `${username}@autopartspro.pl`,
+    roles,
+    exp: Math.floor(Date.now() / 1000) + 3600
+  })).toString('base64url');
+  return `${header}.${payload}.testsignature`;
+}
+
 test.describe('AutoParts Pro E2E Tests', () => {
   test.beforeEach(async ({ page }) => {
     await page.route('**/hubs/**', async route => {
@@ -17,8 +30,32 @@ test.describe('AutoParts Pro E2E Tests', () => {
     await page.route('**/images/**', async route => {
       await route.fulfill({
         status: 200,
-        contentType: 'image/jpeg',
-        body: ''
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>'
+      });
+    });
+
+    await page.route('**/api/notifications*', async route => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ unreadCount: 0, totalCount: 0, notifications: [] })
+      });
+    });
+
+    await page.route('**/api/wishlist*', async route => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([])
+      });
+    });
+
+    await page.route('**/api/vehicle/sample-vins', async route => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ vin: 'WVWZZZAUZJW123456', label: 'VW Golf VII (2018)' }])
       });
     });
 
@@ -27,6 +64,46 @@ test.describe('AutoParts Pro E2E Tests', () => {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify([])
+      });
+    });
+
+    await page.route('**/api/auth/login', async route => {
+      const body = JSON.parse(route.request().postData() || '{}');
+      const username = body.username || 'klient';
+      const roles = username === 'admin' ? ['admin', 'customer'] : ['customer'];
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          token: createTestJwt(username, roles),
+          user: {
+            id: 1,
+            username,
+            email: `${username}@autopartspro.pl`,
+            fullName: 'Jan Kowalski',
+            phone: '+48 501 602 703',
+            shippingAddress: 'ul. Motoryzacyjna 15/4, Warszawa',
+            preferredCourier: 'InPost Paczkomaty 24/7',
+            roles
+          }
+        })
+      });
+    });
+
+    await page.route('**/api/auth/profile', async route => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: 1,
+          username: 'klient',
+          email: 'klient@autopartspro.pl',
+          fullName: 'Jan Kowalski',
+          phone: '+48 501 602 703',
+          shippingAddress: 'ul. Motoryzacyjna 15/4, Warszawa',
+          preferredCourier: 'InPost Paczkomaty 24/7',
+          roles: ['customer']
+        })
       });
     });
 
@@ -89,14 +166,15 @@ test.describe('AutoParts Pro E2E Tests', () => {
       });
     });
 
-    let ordersList = [
+    const ordersList = [
       {
         id: 101,
         customerName: 'Jan Kowalski',
-        email: 'jan@example.com',
+        email: 'klient@autopartspro.pl',
         phone: '+48 500 100 200',
         shippingAddress: 'ul. Rajdowa 12, Warszawa',
         status: 'Paid',
+        shippingCost: 0,
         totalPrice: 349.99,
         createdAt: '2026-10-21 14:00:00',
         paymentMethod: 'Card',
@@ -119,18 +197,19 @@ test.describe('AutoParts Pro E2E Tests', () => {
       const data = JSON.parse(route.request().postData() || '{}');
       const order = ordersList.find(o => o.id === data.orderId);
       if (order) {
-        order.status = 'Returned';
-        order.returnStatus = 'Approved';
-        order.returnReason = data.reason;
+        order.status = 'ReturnRequested';
+        order.returnStatus = 'Pending';
+        (order as any).returnReason = data.reason;
       }
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
           success: true,
-          message: 'Zwrot został pomyślnie zarejestrowany.',
+          message: 'Zgłoszenie zwrotu RMA oczekuje na weryfikację.',
           orderId: data.orderId,
-          newStatus: 'Returned'
+          newStatus: 'ReturnRequested',
+          returnStatus: 'Pending'
         })
       });
     });
@@ -144,7 +223,8 @@ test.describe('AutoParts Pro E2E Tests', () => {
           email: payload.email,
           phone: payload.phone,
           shippingAddress: payload.shippingAddress,
-          status: 'Paid',
+          status: payload.deferPayment ? 'PendingPayment' : 'Paid',
+          shippingCost: 0,
           totalPrice: 349.99,
           createdAt: '2026-10-21 20:00:00',
           paymentMethod: payload.paymentMethod || 'Card',
@@ -180,7 +260,8 @@ test.describe('AutoParts Pro E2E Tests', () => {
         contentType: 'application/json',
         body: JSON.stringify({
           success: true,
-          transactionId: 'TX-TEST-MOCK-1234',
+          transactionId: 'TX-20261205-TEST1234',
+          trackingNumber: 'INP261205123456',
           message: 'Płatność powiodła się.'
         })
       });
@@ -202,39 +283,38 @@ test.describe('AutoParts Pro E2E Tests', () => {
 
     await page.goto('/portal/cart');
     await expect(page.getByRole('heading', { name: 'Twój Koszyk Zakupowy' })).toBeVisible();
-    await expect(page.getByText('Tarcze hamulcowe przednie wentylowane 312mm').first()).toBeVisible();
+    await expect(page.getByText('Amortyzator przedni gazowy B4').first()).toBeVisible();
     await expect(page.getByRole('link', { name: 'Przejdź do kasy' })).toBeVisible();
   });
 
-  test('3. Powinien przejść proces kasy i zamockowanej płatności', async ({ page }) => {
+  test('3. Powinien przejść dwuetapowy proces kasy i płatności przez API', async ({ page }) => {
     await page.goto('/portal/');
     await page.getByRole('button', { name: 'Do koszyka' }).first().click();
     await page.goto('/portal/checkout');
 
     await expect(page.getByRole('heading', { name: 'Kasa i Dostawa' })).toBeVisible();
-    const payBtn = page.getByRole('button', { name: 'Kupuję i płacę' });
-    await payBtn.click();
+    await page.getByRole('button', { name: 'Kupuję i płacę' }).click();
 
-    await expect(page.getByText('Bezpieczna Płatność (Mock)')).toBeVisible();
-    const confirmPaymentBtn = page.getByRole('button', { name: 'Potwierdź i zapłać' });
-    await confirmPaymentBtn.click();
+    await expect(page.getByText('Bezpieczna Bramka Płatności')).toBeVisible();
+    await page.getByRole('button', { name: /Potwierdź i zapłać/ }).click();
 
     await expect(page.getByRole('heading', { name: 'Zamówienie Zostało Złożone!' })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('TX-20261205-TEST1234', { exact: true })).toBeVisible();
   });
 
-  test('4. Powinien wyświetlić historię zamówień i umożliwić zgłoszenie zwrotu', async ({ page }) => {
+  test('4. Powinien zalogować klienta, wyświetlić historię zamówień i zgłosić zwrot RMA', async ({ page }) => {
+    await page.goto('/portal/login');
+    await page.getByRole('button', { name: /Klient \(klient/ }).click();
+    await expect(page).toHaveURL(/\/portal\/$/);
+
     await page.goto('/portal/orders');
     await expect(page.getByRole('heading', { name: 'Historia Twoich Zamówień' })).toBeVisible();
     await expect(page.getByText('Zamówienie #101')).toBeVisible();
 
-    const returnBtn = page.getByRole('button', { name: 'Zgłoś zwrot części' }).first();
-    await expect(returnBtn).toBeVisible();
-    await returnBtn.click();
-
+    await page.getByRole('button', { name: 'Zgłoś zwrot części' }).first().click();
     await expect(page.getByText('Zgłoś Zwrot dla Zamówienia #101')).toBeVisible();
-    const submitReturnBtn = page.getByRole('button', { name: 'Potwierdź zwrot' });
-    await submitReturnBtn.click();
+    await page.getByRole('button', { name: 'Potwierdź zwrot' }).click();
 
-    await expect(page.getByText('Zwrot zaakceptowany').first()).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('Zwrot w weryfikacji RMA').first()).toBeVisible({ timeout: 5000 });
   });
 });

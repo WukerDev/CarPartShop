@@ -5,6 +5,8 @@ type StockUpdateCallback = (partId: number, newStock: number) => void;
 type ReturnUpdateCallback = (orderId: number, returnStatus: string, message: string) => void;
 type OrderPlacedCallback = (orderId: number, customerName: string, total: number) => void;
 type NotificationCallback = (notification: any, unreadCount: number) => void;
+type NotificationReadCallback = (id: number, unreadCount: number) => void;
+type AllNotificationsReadCallback = () => void;
 
 class SignalRService {
   private connection: signalR.HubConnection | null = null;
@@ -13,10 +15,21 @@ class SignalRService {
   private returnUpdateListeners: ReturnUpdateCallback[] = [];
   private orderPlacedListeners: OrderPlacedCallback[] = [];
   private notificationListeners: NotificationCallback[] = [];
+  private notificationReadListeners: NotificationReadCallback[] = [];
+  private allNotificationsReadListeners: AllNotificationsReadCallback[] = [];
 
-  public async startConnection(token?: string | null): Promise<void> {
+  public async startConnection(token?: string | null): Promise<boolean> {
+    if (this.connection && this.connection.state === signalR.HubConnectionState.Connected) {
+      return true;
+    }
+
     if (this.connection) {
-      return;
+      try {
+        await this.connection.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      this.connection = null;
     }
 
     const hubUrl = '/hubs/shop';
@@ -27,7 +40,7 @@ class SignalRService {
         transport: signalR.HttpTransportType.WebSockets | signalR.HttpTransportType.LongPolling
       })
       .withAutomaticReconnect([0, 2000, 5000, 10000])
-      .configureLogging(signalR.LogLevel.Information)
+      .configureLogging(signalR.LogLevel.Warning)
       .build();
 
     this.connection.on('ReceiveOrderStatusChanged', (orderId: number, status: string, message: string) => {
@@ -50,11 +63,30 @@ class SignalRService {
       this.notificationListeners.forEach(cb => cb(notification, unreadCount));
     });
 
+    this.connection.on('ReceiveNotificationRead', (id: number, unreadCount: number) => {
+      this.notificationReadListeners.forEach(cb => cb(id, unreadCount));
+    });
+
+    this.connection.on('ReceiveAllNotificationsRead', () => {
+      this.allNotificationsReadListeners.forEach(cb => cb());
+    });
+
     try {
       await this.connection.start();
-      console.log('[SignalR] Połączono z hubem sklepu.');
+      return true;
     } catch (err) {
-      console.warn('[SignalR] Błąd połączenia z hubem (ponowienie nastąpi automatycznie):', err);
+      console.warn('[SignalR] Hub niedostępny (tryb offline/mock):', err);
+      return false;
+    }
+  }
+
+  public async joinUserChannel(userId: string): Promise<void> {
+    if (this.connection?.state === signalR.HubConnectionState.Connected && userId) {
+      try {
+        await this.connection.invoke('JoinOrderUpdates', userId);
+      } catch {
+        // Ignore
+      }
     }
   }
 
@@ -90,6 +122,20 @@ class SignalRService {
     this.notificationListeners.push(cb);
     return () => {
       this.notificationListeners = this.notificationListeners.filter(l => l !== cb);
+    };
+  }
+
+  public onNotificationRead(cb: NotificationReadCallback): () => void {
+    this.notificationReadListeners.push(cb);
+    return () => {
+      this.notificationReadListeners = this.notificationReadListeners.filter(l => l !== cb);
+    };
+  }
+
+  public onAllNotificationsRead(cb: AllNotificationsReadCallback): () => void {
+    this.allNotificationsReadListeners.push(cb);
+    return () => {
+      this.allNotificationsReadListeners = this.allNotificationsReadListeners.filter(l => l !== cb);
     };
   }
 

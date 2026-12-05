@@ -10,9 +10,9 @@
           <p class="text-body-2 text-grey">
             {{ $t('footer.about') }}
           </p>
-          <div class="d-flex mt-3">
-            <v-chip size="small" color="primary" variant="outlined" class="mr-2">{{ $t('footer.badges.warranty') }}</v-chip>
-            <v-chip size="small" color="secondary" variant="outlined" class="mr-2">{{ $t('footer.badges.shipping') }}</v-chip>
+          <div class="d-flex flex-wrap gap-2 mt-3">
+            <v-chip size="small" color="primary" variant="outlined">{{ $t('footer.badges.warranty') }}</v-chip>
+            <v-chip size="small" color="secondary" variant="outlined">{{ $t('footer.badges.shipping') }}</v-chip>
             <v-chip size="small" color="success" variant="outlined">{{ $t('footer.badges.easyReturns') }}</v-chip>
           </div>
         </v-col>
@@ -20,11 +20,11 @@
         <v-col cols="12" sm="6" md="3">
           <div class="text-subtitle-1 font-weight-bold text-white mb-2">{{ $t('footer.categoriesTitle') }}</div>
           <div class="d-flex flex-column gap-1 text-caption text-grey">
-            <span class="cursor-pointer hover-text">{{ $t('footer.categories.brakes') }}</span>
-            <span class="cursor-pointer hover-text">{{ $t('footer.categories.suspension') }}</span>
-            <span class="cursor-pointer hover-text">{{ $t('footer.categories.filters') }}</span>
-            <span class="cursor-pointer hover-text">{{ $t('footer.categories.engine') }}</span>
-            <span class="cursor-pointer hover-text">{{ $t('footer.categories.ignition') }}</span>
+            <span class="cursor-pointer hover-text" @click="goToCategory('hamulce')">{{ $t('footer.categories.brakes') }}</span>
+            <span class="cursor-pointer hover-text" @click="goToCategory('zawieszenie')">{{ $t('footer.categories.suspension') }}</span>
+            <span class="cursor-pointer hover-text" @click="goToCategory('filtry-i-oleje')">{{ $t('footer.categories.filters') }}</span>
+            <span class="cursor-pointer hover-text" @click="goToCategory('silnik-i-rozrzad')">{{ $t('footer.categories.engine') }}</span>
+            <span class="cursor-pointer hover-text" @click="goToCategory('zaplon-elektryka')">{{ $t('footer.categories.ignition') }}</span>
           </div>
         </v-col>
 
@@ -73,10 +73,25 @@
   </v-footer>
 </template>
 
-<style scoped>
-.gap-1 {
-  gap: 6px;
+<script setup lang="ts">
+import { useRouter } from 'vue-router';
+import { useCatalogStore } from '@/stores/catalogStore';
+
+const router = useRouter();
+const catalogStore = useCatalogStore();
+
+async function goToCategory(slug: string) {
+  if (catalogStore.categories.length === 0) {
+    await catalogStore.fetchCategories();
+  }
+  const cat = catalogStore.categories.find(c => c.slug === slug);
+  catalogStore.setCategory(cat ? cat.id : null);
+  await router.push('/');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
+</script>
+
+<style scoped>
 .hover-text:hover {
   color: #fff !important;
 }

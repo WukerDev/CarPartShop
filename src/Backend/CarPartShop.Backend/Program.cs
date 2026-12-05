@@ -1,6 +1,10 @@
+using System.Security.Claims;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.IdentityModel.Tokens;
 using CarPartShop.Backend.Data;
 using CarPartShop.Backend.Hubs;
@@ -9,8 +13,8 @@ using CarPartShop.Backend.Validators;
 
 var builder = WebApplication.CreateBuilder(args);
 
-var connectionString = builder.Configuration.GetConnectionString("DefaultConnection") 
-    ?? "Host=postgres;Port=5432;Database=carpartshop;Username=postgres;Password=postgres";
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? "Data Source=App_Data/carpartshop.db";
 
 var dbProvider = builder.Configuration.GetValue<string>("DatabaseProvider");
 var useInMemory = builder.Configuration.GetValue<bool>("UseInMemoryDatabase");
@@ -21,12 +25,12 @@ if (string.IsNullOrWhiteSpace(dbProvider))
     {
         dbProvider = "InMemory";
     }
-    else if (connectionString.Contains(".db", StringComparison.OrdinalIgnoreCase) || 
+    else if (connectionString.Contains(".db", StringComparison.OrdinalIgnoreCase) ||
              connectionString.Contains(".sqlite", StringComparison.OrdinalIgnoreCase))
     {
         dbProvider = "Sqlite";
     }
-    else if (connectionString.Contains("Initial Catalog=", StringComparison.OrdinalIgnoreCase) || 
+    else if (connectionString.Contains("Initial Catalog=", StringComparison.OrdinalIgnoreCase) ||
              connectionString.Contains("Integrated Security=", StringComparison.OrdinalIgnoreCase) ||
              connectionString.Contains("TrustServerCertificate=", StringComparison.OrdinalIgnoreCase) ||
              connectionString.Contains("Server=tcp:", StringComparison.OrdinalIgnoreCase) ||
@@ -49,20 +53,29 @@ builder.Services.AddDbContext<ShopDbContext>(options =>
             options.UseInMemoryDatabase("CarPartShopDb");
             break;
         case "sqlite":
-            if (connectionString.Contains("Data Source=", StringComparison.OrdinalIgnoreCase))
+            var dsMatch = Regex.Match(connectionString, @"Data\s+Source\s*=\s*([^;]+)", RegexOptions.IgnoreCase);
+            var resolvedConnString = connectionString;
+            if (dsMatch.Success)
             {
-                var parts = connectionString.Split("Data Source=");
-                if (parts.Length > 1)
+                var rawDbPath = dsMatch.Groups[1].Value.Trim().Trim('"');
+                if (!string.Equals(rawDbPath, ":memory:", StringComparison.OrdinalIgnoreCase))
                 {
-                    var dbPath = parts[1].Split(';')[0].Trim();
-                    var dbDir = Path.GetDirectoryName(dbPath);
+                    var fullDbPath = Path.IsPathRooted(rawDbPath)
+                        ? rawDbPath
+                        : Path.Combine(builder.Environment.ContentRootPath, rawDbPath);
+                    var dbDir = Path.GetDirectoryName(fullDbPath);
                     if (!string.IsNullOrEmpty(dbDir) && !Directory.Exists(dbDir))
                     {
                         Directory.CreateDirectory(dbDir);
                     }
+                    resolvedConnString = Regex.Replace(
+                        connectionString,
+                        @"Data\s+Source\s*=\s*([^;]+)",
+                        $"Data Source={fullDbPath}",
+                        RegexOptions.IgnoreCase);
                 }
             }
-            options.UseSqlite(connectionString);
+            options.UseSqlite(resolvedConnString);
             break;
         case "sqlserver":
         case "mssql":
@@ -83,7 +96,12 @@ builder.Services.AddDbContext<ShopDbContext>(options =>
     }
 });
 
-var authority = builder.Configuration["Authentication:Authority"] ?? "http://keycloak:8080/identity/realms/carpartshop";
+builder.Services.AddSingleton<JwtTokenService>();
+
+var configuredAuthority = builder.Configuration["Authentication:Authority"];
+var authority = configuredAuthority == null
+    ? "http://keycloak:8080/identity/realms/carpartshop"
+    : configuredAuthority.Trim();
 var audience = builder.Configuration["Authentication:Audience"] ?? "account";
 var requireHttpsMetadata = builder.Configuration.GetValue<bool>("Authentication:RequireHttpsMetadata", false);
 
@@ -94,16 +112,21 @@ builder.Services.AddAuthentication(options =>
 })
 .AddJwtBearer(options =>
 {
-    options.Authority = authority;
-    options.Audience = audience;
+    if (!string.IsNullOrWhiteSpace(authority))
+    {
+        options.Authority = authority;
+        options.Audience = audience;
+    }
     options.RequireHttpsMetadata = requireHttpsMetadata;
     options.TokenValidationParameters = new TokenValidationParameters
     {
         ValidateIssuer = false,
         ValidateAudience = false,
-        ValidateLifetime = true
+        ValidateLifetime = true,
+        NameClaimType = "preferred_username",
+        RoleClaimType = ClaimTypes.Role
     };
-    
+
     options.Events = new JwtBearerEvents
     {
         OnMessageReceived = context =>
@@ -122,43 +145,69 @@ builder.Services.AddAuthentication(options =>
                     ? authHeader.Substring(7).Trim()
                     : null;
 
-            if (!string.IsNullOrEmpty(rawToken) && rawToken.StartsWith("mock."))
+            if (!string.IsNullOrEmpty(rawToken))
             {
-                try
+                var jwtService = context.HttpContext.RequestServices.GetRequiredService<JwtTokenService>();
+                var localPrincipal = jwtService.ValidateLocalToken(rawToken);
+                if (localPrincipal != null)
                 {
-                    var tokenParts = rawToken.Split('.');
-                    if (tokenParts.Length >= 2)
-                    {
-                        var jsonBytes = Convert.FromBase64String(tokenParts[1]);
-                        using var doc = System.Text.Json.JsonDocument.Parse(jsonBytes);
-                        var claims = new List<System.Security.Claims.Claim>();
+                    context.Principal = localPrincipal;
+                    context.Success();
+                    return Task.CompletedTask;
+                }
 
-                        if (doc.RootElement.TryGetProperty("preferred_username", out var u))
+                // If Keycloak OIDC Authority is disabled (standalone/Somee mode), reject unknown tokens immediately
+                if (string.IsNullOrWhiteSpace(authority))
+                {
+                    context.Fail("Nieprawidłowy lub wygasły token JWT.");
+                }
+            }
+
+            return Task.CompletedTask;
+        },
+        OnTokenValidated = context =>
+        {
+            if (context.Principal?.Identity is ClaimsIdentity identity)
+            {
+                var preferredUsername = identity.FindFirst("preferred_username")?.Value;
+                if (!string.IsNullOrWhiteSpace(preferredUsername) && !identity.HasClaim(c => c.Type == ClaimTypes.Name))
+                {
+                    identity.AddClaim(new Claim(ClaimTypes.Name, preferredUsername));
+                }
+
+                // Map Keycloak realm_access.roles -> ClaimTypes.Role
+                var realmAccess = identity.FindFirst("realm_access")?.Value;
+                if (!string.IsNullOrWhiteSpace(realmAccess))
+                {
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(realmAccess);
+                        if (doc.RootElement.TryGetProperty("roles", out var rolesArray) && rolesArray.ValueKind == JsonValueKind.Array)
                         {
-                            var uname = u.GetString() ?? "admin";
-                            claims.Add(new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, uname));
-                            claims.Add(new System.Security.Claims.Claim("preferred_username", uname));
-                        }
-                        if (doc.RootElement.TryGetProperty("email", out var em))
-                        {
-                            claims.Add(new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Email, em.GetString() ?? ""));
-                        }
-                        if (doc.RootElement.TryGetProperty("roles", out var rolesElem) && rolesElem.ValueKind == System.Text.Json.JsonValueKind.Array)
-                        {
-                            foreach (var r in rolesElem.EnumerateArray())
+                            foreach (var r in rolesArray.EnumerateArray())
                             {
-                                claims.Add(new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, r.GetString() ?? ""));
+                                var roleName = r.GetString();
+                                if (!string.IsNullOrWhiteSpace(roleName) &&
+                                    !identity.HasClaim(ClaimTypes.Role, roleName.ToLowerInvariant()))
+                                {
+                                    identity.AddClaim(new Claim(ClaimTypes.Role, roleName.ToLowerInvariant()));
+                                }
                             }
                         }
-
-                        var identity = new System.Security.Claims.ClaimsIdentity(claims, "MockAuth");
-                        context.Principal = new System.Security.Claims.ClaimsPrincipal(identity);
-                        context.Success();
+                    }
+                    catch
+                    {
+                        // Ignore malformed realm_access claim
                     }
                 }
-                catch
+
+                // Map flat "roles" claim if present from Keycloak protocol mapper
+                foreach (var rc in identity.FindAll("roles").ToList())
                 {
-                    // Fall back to standard validation
+                    if (!string.IsNullOrWhiteSpace(rc.Value) && !identity.HasClaim(ClaimTypes.Role, rc.Value.ToLowerInvariant()))
+                    {
+                        identity.AddClaim(new Claim(ClaimTypes.Role, rc.Value.ToLowerInvariant()));
+                    }
                 }
             }
 
@@ -224,6 +273,20 @@ else
     }
 }
 
+var wwwrootFolder = Path.Combine(app.Environment.ContentRootPath, "wwwroot");
+var hasWwwroot = Directory.Exists(wwwrootFolder);
+var hasIndexHtml = File.Exists(Path.Combine(wwwrootFolder, "index.html"));
+
+if (hasWwwroot)
+{
+    app.UseStaticFiles();
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new PhysicalFileProvider(wwwrootFolder),
+        RequestPath = "/portal"
+    });
+}
+
 app.UseRouting();
 app.UseCors("CorsPolicy");
 
@@ -231,16 +294,6 @@ app.UseGrpcWeb(new GrpcWebOptions { DefaultEnabled = true });
 
 app.UseAuthentication();
 app.UseAuthorization();
-
-var wwwrootFolder = Path.Combine(app.Environment.ContentRootPath, "wwwroot");
-var hasWwwroot = Directory.Exists(wwwrootFolder);
-var hasIndexHtml = File.Exists(Path.Combine(wwwrootFolder, "index.html"));
-
-if (hasWwwroot)
-{
-    app.UseDefaultFiles();
-    app.UseStaticFiles();
-}
 
 app.MapGrpcService<CatalogGrpcService>().EnableGrpcWeb().RequireCors("CorsPolicy");
 app.MapGrpcService<OrderGrpcService>().EnableGrpcWeb().RequireCors("CorsPolicy");
@@ -251,15 +304,19 @@ app.MapHub<ShopHub>("/hubs/shop").RequireCors("CorsPolicy");
 
 app.MapControllers().RequireCors("CorsPolicy");
 
-app.MapGet("/health", () => Results.Ok(new { status = "Healthy", timestamp = DateTime.UtcNow }));
+app.MapGet("/health", () => Results.Ok(new { status = "Healthy", provider = dbProvider, timestamp = DateTime.UtcNow }));
 
 if (hasIndexHtml)
 {
+    app.MapGet("/", () => Results.Redirect("/portal/"));
+    app.MapFallbackToFile("/portal/{*path:nonfile}", "index.html");
     app.MapFallbackToFile("index.html");
 }
 else
 {
-    app.MapGet("/", () => "CarPartShop Backend API (.NET 10, gRPC, SignalR) działa poprawnie! (Frontend nie został jeszcze skompilowany do wwwroot).");
+    app.MapGet("/", () => "AutoParts Pro Backend API (.NET 10, gRPC, SignalR) działa poprawnie!");
 }
 
 app.Run();
+
+public partial class Program { }

@@ -25,6 +25,10 @@
       </v-btn>
     </div>
 
+    <v-alert v-if="orderStore.error" type="error" variant="tonal" class="mb-6 rounded-xl" closable>
+      {{ orderStore.error }}
+    </v-alert>
+
     <div v-if="orderStore.loading" class="text-center py-12">
       <v-progress-circular indeterminate color="primary" size="48"></v-progress-circular>
       <div class="text-caption text-grey mt-3">{{ $t('orders.loading') }}</div>
@@ -61,6 +65,24 @@
               >
                 {{ $t('orders.returnApproved') }}
               </v-chip>
+              <v-chip
+                v-else-if="order.returnStatus === 'Pending'"
+                size="small"
+                color="amber"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                {{ $t('orders.returnPending') }}
+              </v-chip>
+              <v-chip
+                v-else-if="order.returnStatus === 'Rejected'"
+                size="small"
+                color="error"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                {{ $t('orders.returnRejected') }}
+              </v-chip>
 
               <v-chip
                 v-if="order.discountCode"
@@ -76,6 +98,7 @@
 
             <div class="text-caption text-grey">
               {{ $t('orders.date') }} {{ order.createdAt }} | {{ $t('orders.payment') }} {{ order.paymentMethod }}
+              <span v-if="order.transactionId"> ({{ order.transactionId }})</span>
             </div>
 
             <div v-if="order.trackingNumber" class="d-flex align-center mt-2 flex-wrap gap-2">
@@ -104,6 +127,9 @@
             <div class="text-h6 font-weight-black text-primary">
               {{ order.totalPrice.toFixed(2) }} {{ $t('common.currency') }}
             </div>
+            <div class="text-caption text-grey">
+              {{ (order.shippingCost ?? 0) > 0 ? $t('orders.shippingCostInfo', { cost: (order.shippingCost ?? 0).toFixed(2) }) : $t('orders.freeShippingInfo') }}
+            </div>
           </div>
         </div>
 
@@ -124,13 +150,26 @@
           </div>
         </div>
 
-        <div class="d-flex flex-column flex-sm-row justify-space-between align-start align-sm-center pt-3 border-t bg-surface-variant pa-3 rounded-lg">
-          <div class="text-caption text-grey mb-2 mb-sm-0">
+        <div class="d-flex flex-column flex-sm-row justify-space-between align-start align-sm-center pt-3 border-t bg-surface-variant pa-3 rounded-lg gap-2">
+          <div class="text-caption text-grey">
             <v-icon icon="mdi-map-marker-outline" size="14" class="mr-1"></v-icon>
             {{ $t('orders.shippingAddress') }} <span class="text-white font-weight-medium">{{ order.shippingAddress }}</span>
           </div>
 
-          <div class="d-flex align-center gap-2">
+          <div class="d-flex flex-wrap align-center gap-2">
+            <v-btn
+              v-if="order.status === 'PendingPayment'"
+              variant="flat"
+              color="success"
+              size="small"
+              prepend-icon="mdi-credit-card-check-outline"
+              class="text-none font-weight-bold"
+              rounded="lg"
+              @click="openPayNow(order)"
+            >
+              {{ $t('orders.payNowBtn') }}
+            </v-btn>
+
             <v-btn
               variant="tonal"
               color="primary"
@@ -156,8 +195,33 @@
               {{ $t('orders.manageStatus') }}
             </v-btn>
 
+            <template v-if="authStore.isAdmin && order.returnStatus === 'Pending'">
+              <v-btn
+                variant="flat"
+                color="success"
+                size="small"
+                prepend-icon="mdi-check"
+                class="text-none font-weight-bold"
+                rounded="lg"
+                @click="handleResolveReturn(order.id, true)"
+              >
+                {{ $t('orders.approveReturnBtn') }}
+              </v-btn>
+              <v-btn
+                variant="tonal"
+                color="error"
+                size="small"
+                prepend-icon="mdi-close"
+                class="text-none font-weight-bold"
+                rounded="lg"
+                @click="handleResolveReturn(order.id, false)"
+              >
+                {{ $t('orders.rejectReturnBtn') }}
+              </v-btn>
+            </template>
+
             <v-btn
-              v-if="order.status !== 'Returned' && order.returnStatus !== 'Approved'"
+              v-if="canRequestReturn(order)"
               variant="tonal"
               color="warning"
               size="small"
@@ -168,7 +232,7 @@
             >
               {{ $t('orders.requestReturnBtn') }}
             </v-btn>
-            <div v-else class="text-caption text-warning font-weight-bold d-flex align-center">
+            <div v-else-if="order.status === 'Returned' || order.returnStatus === 'Approved'" class="text-caption text-warning font-weight-bold d-flex align-center">
               <v-icon icon="mdi-check-circle" size="16" class="mr-1"></v-icon>
               {{ $t('orders.returnCompleted') }}
             </div>
@@ -190,7 +254,8 @@
       </v-btn>
     </v-sheet>
 
-    <v-dialog v-model="invoiceDialogOpen" max-width="820">
+    <!-- Invoice VAT Modal -->
+    <v-dialog v-model="invoiceDialogOpen" max-width="840">
       <v-card color="surface" class="rounded-2xl pa-4 pa-md-6 border invoice-card">
         <div class="d-flex align-center justify-space-between mb-4 pb-3 border-b no-print">
           <div class="d-flex align-center">
@@ -220,11 +285,11 @@
           <div class="text-caption text-grey mt-2">{{ $t('orders.invoiceLoading') }}</div>
         </div>
 
-        <div v-else-if="currentInvoice" id="printableInvoice" class="printable-area bg-white text-black pa-6 rounded-xl">
+        <div v-else-if="currentInvoice" id="printableInvoice" class="bg-white text-black pa-6 rounded-xl">
           <div class="d-flex justify-space-between align-start pb-4 border-b mb-4">
             <div>
-              <div class="text-h5 font-weight-black text-teal-darken-3 mb-1">AUTOPARTS PRO</div>
-              <div class="text-caption text-grey-darken-2">Oryginalne części & Zamienniki OEM</div>
+              <div class="text-h5 font-weight-black text-teal-darken-3 mb-1">{{ $t('common.brand') }} {{ $t('common.brandSuffix') }}</div>
+              <div class="text-caption text-grey-darken-2">{{ $t('orders.invoiceSubtitle') }}</div>
               <div class="text-caption text-grey-darken-2">NIP: {{ currentInvoice.seller.nip }} | REGON: {{ currentInvoice.seller.regon }}</div>
               <div class="text-caption text-grey-darken-2">{{ currentInvoice.seller.address }}</div>
             </div>
@@ -239,22 +304,29 @@
               <div class="text-caption text-grey-darken-2">
                 {{ $t('orders.payment') }} <strong>{{ currentInvoice.paymentMethod }}</strong>
               </div>
+              <div class="text-caption font-weight-bold text-teal-darken-3 mt-1">
+                {{ $t('orders.invoicePaymentStatus') }} {{ currentInvoice.paymentStatus }}
+              </div>
             </div>
           </div>
 
           <v-row class="mb-4">
             <v-col cols="6">
               <div class="pa-3 rounded border bg-grey-lighten-4">
-                <div class="text-caption font-weight-bold text-teal-darken-3 mb-1 uppercase">{{ $t('orders.invoiceSeller') }}</div>
+                <div class="text-caption font-weight-bold text-teal-darken-3 mb-1">{{ $t('orders.invoiceSeller') }}</div>
                 <div class="text-body-2 font-weight-bold">{{ currentInvoice.seller.name }}</div>
                 <div class="text-caption">NIP: {{ currentInvoice.seller.nip }}</div>
                 <div class="text-caption">{{ currentInvoice.seller.address }}</div>
+                <div class="text-caption">{{ currentInvoice.seller.bankName }}: {{ currentInvoice.seller.bankAccount }}</div>
               </div>
             </v-col>
             <v-col cols="6">
               <div class="pa-3 rounded border bg-grey-lighten-4">
-                <div class="text-caption font-weight-bold text-teal-darken-3 mb-1 uppercase">{{ $t('orders.invoiceBuyer') }}</div>
+                <div class="text-caption font-weight-bold text-teal-darken-3 mb-1">{{ $t('orders.invoiceBuyer') }}</div>
                 <div class="text-body-2 font-weight-bold">{{ currentInvoice.buyer.name }}</div>
+                <div v-if="currentInvoice.buyer.nip" class="text-caption font-weight-bold">
+                  {{ $t('orders.invoiceBuyerNip') }} {{ currentInvoice.buyer.nip }}
+                </div>
                 <div class="text-caption">{{ currentInvoice.buyer.email }} | {{ currentInvoice.buyer.phone }}</div>
                 <div class="text-caption">{{ currentInvoice.buyer.address }}</div>
               </div>
@@ -266,7 +338,7 @@
               <tr class="bg-teal-darken-3 text-white text-caption font-weight-bold">
                 <th class="pa-2 text-center" style="width: 40px;">{{ $t('orders.invoiceItemNo') }}</th>
                 <th class="pa-2 text-left">{{ $t('orders.invoiceItemName') }}</th>
-                <th class="pa-2 text-center" style="width: 60px;">{{ $t('orders.invoiceItemQty') }}</th>
+                <th class="pa-2 text-center" style="width: 65px;">{{ $t('orders.invoiceItemQty') }}</th>
                 <th class="pa-2 text-right" style="width: 90px;">{{ $t('orders.invoiceItemNetPrice') }}</th>
                 <th class="pa-2 text-right" style="width: 90px;">{{ $t('orders.invoiceItemNetValue') }}</th>
                 <th class="pa-2 text-center" style="width: 60px;">{{ $t('orders.invoiceVatRate') }}</th>
@@ -277,20 +349,20 @@
             <tbody>
               <tr
                 v-for="(item, idx) in currentInvoice.items"
-                :key="item.partNumber"
+                :key="`${item.partNumber}-${idx}`"
                 class="border-b text-caption"
               >
                 <td class="pa-2 text-center">{{ idx + 1 }}</td>
                 <td class="pa-2">
                   <div class="font-weight-bold">{{ item.partName }}</div>
-                  <div class="text-caption text-grey-darken-1">OEM: {{ item.partNumber }}</div>
+                  <div class="text-caption text-grey-darken-1">{{ $t('common.oem') }}: {{ item.partNumber }}</div>
                 </td>
-                <td class="pa-2 text-center font-weight-bold">{{ item.quantity }} szt.</td>
-                <td class="pa-2 text-right">{{ item.netUnitPrice.toFixed(2) }} zł</td>
-                <td class="pa-2 text-right font-weight-bold">{{ item.netTotalPrice.toFixed(2) }} zł</td>
+                <td class="pa-2 text-center font-weight-bold">{{ item.quantity }} {{ $t('common.pieces') }}</td>
+                <td class="pa-2 text-right">{{ item.netUnitPrice.toFixed(2) }} {{ $t('common.currency') }}</td>
+                <td class="pa-2 text-right font-weight-bold">{{ item.netTotalPrice.toFixed(2) }} {{ $t('common.currency') }}</td>
                 <td class="pa-2 text-center">{{ item.vatRate }}</td>
-                <td class="pa-2 text-right">{{ item.vatTotalPrice.toFixed(2) }} zł</td>
-                <td class="pa-2 text-right font-weight-bold">{{ item.grossTotalPrice.toFixed(2) }} zł</td>
+                <td class="pa-2 text-right">{{ item.vatTotalPrice.toFixed(2) }} {{ $t('common.currency') }}</td>
+                <td class="pa-2 text-right font-weight-bold">{{ item.grossTotalPrice.toFixed(2) }} {{ $t('common.currency') }}</td>
               </tr>
 
               <tr v-if="(currentInvoice.discountAmount ?? 0) > 0" class="border-b text-caption bg-amber-lighten-5">
@@ -299,7 +371,7 @@
                   {{ $t('orders.invoiceDiscount') }} ({{ currentInvoice.discountCode }})
                 </td>
                 <td class="pa-2 text-right font-weight-bold text-success">
-                  -{{ (currentInvoice.discountAmount ?? 0).toFixed(2) }} zł
+                  -{{ (currentInvoice.discountAmount ?? 0).toFixed(2) }} {{ $t('common.currency') }}
                 </td>
               </tr>
             </tbody>
@@ -309,16 +381,16 @@
             <div style="min-width: 260px;" class="pa-3 bg-grey-lighten-4 rounded border">
               <div class="d-flex justify-space-between text-caption mb-1">
                 <span class="text-grey-darken-2">{{ $t('orders.invoiceNetTotal') }}</span>
-                <span class="font-weight-bold">{{ currentInvoice.summary.totalNet.toFixed(2) }} PLN</span>
+                <span class="font-weight-bold">{{ currentInvoice.summary.totalNet.toFixed(2) }} {{ currentInvoice.summary.currency }}</span>
               </div>
               <div class="d-flex justify-space-between text-caption mb-1">
                 <span class="text-grey-darken-2">{{ $t('orders.invoiceVatTotal') }}</span>
-                <span class="font-weight-bold">{{ currentInvoice.summary.totalVat.toFixed(2) }} PLN</span>
+                <span class="font-weight-bold">{{ currentInvoice.summary.totalVat.toFixed(2) }} {{ currentInvoice.summary.currency }}</span>
               </div>
               <v-divider class="my-2"></v-divider>
               <div class="d-flex justify-space-between text-subtitle-2 font-weight-black text-teal-darken-4">
                 <span>{{ $t('orders.invoiceGrossTotal') }}</span>
-                <span>{{ currentInvoice.summary.totalGross.toFixed(2) }} PLN</span>
+                <span>{{ currentInvoice.summary.totalGross.toFixed(2) }} {{ currentInvoice.summary.currency }}</span>
               </div>
             </div>
           </div>
@@ -326,6 +398,7 @@
       </v-card>
     </v-dialog>
 
+    <!-- Return Request Modal -->
     <v-dialog v-model="returnDialogOpen" max-width="500">
       <v-card color="surface" class="rounded-xl pa-3" border>
         <v-card-title class="d-flex align-center justify-space-between pt-2 px-3">
@@ -364,12 +437,7 @@
 
         <v-card-actions class="px-3 pb-3">
           <v-spacer></v-spacer>
-          <v-btn
-            variant="text"
-            color="grey"
-            class="text-none"
-            @click="returnDialogOpen = false"
-          >
+          <v-btn variant="text" color="grey" class="text-none" @click="returnDialogOpen = false">
             {{ $t('orders.cancel') }}
           </v-btn>
           <v-btn
@@ -387,6 +455,7 @@
       </v-card>
     </v-dialog>
 
+    <!-- Admin Manage Status Modal -->
     <v-dialog v-model="statusDialogOpen" max-width="500">
       <v-card color="surface" class="rounded-xl pa-3" border>
         <v-card-title class="d-flex align-center justify-space-between pt-2 px-3">
@@ -418,7 +487,7 @@
           <v-text-field
             v-model="newCourierName"
             :label="$t('orders.courierLabel')"
-            placeholder="np. InPost Paczkomaty 24/7, DPD"
+            :placeholder="$t('orders.courierPlaceholder')"
             variant="outlined"
             density="compact"
             class="mb-3"
@@ -427,7 +496,7 @@
           <v-text-field
             v-model="newTrackingNumber"
             :label="$t('orders.trackingLabel')"
-            placeholder="np. 624589214785412"
+            :placeholder="$t('orders.trackingPlaceholder')"
             variant="outlined"
             density="compact"
           ></v-text-field>
@@ -435,12 +504,7 @@
 
         <v-card-actions class="px-3 pb-3">
           <v-spacer></v-spacer>
-          <v-btn
-            variant="text"
-            color="grey"
-            class="text-none"
-            @click="statusDialogOpen = false"
-          >
+          <v-btn variant="text" color="grey" class="text-none" @click="statusDialogOpen = false">
             {{ $t('orders.cancel') }}
           </v-btn>
           <v-btn
@@ -456,6 +520,16 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <!-- Pay Pending Order Modal -->
+    <PaymentModal
+      v-model="payNowOpen"
+      :order-id="orderToPay?.id || 0"
+      :amount="orderToPay?.totalPrice || 0"
+      :initial-method="orderToPay?.paymentMethod || 'Card'"
+      @success="onPayNowSuccess"
+      @cancel="payNowOpen = false"
+    />
   </v-container>
 </template>
 
@@ -466,6 +540,7 @@ import { useOrderStore } from '@/stores/orderStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useSignalRStore } from '@/stores/signalrStore';
 import { api } from '@/services/api';
+import PaymentModal from '@/components/PaymentModal.vue';
 import type { Order, InvoiceData } from '@/types';
 
 const { t } = useI18n();
@@ -488,7 +563,11 @@ const newOrderStatus = ref('Processing');
 const newCourierName = ref('');
 const newTrackingNumber = ref('');
 
+const payNowOpen = ref(false);
+const orderToPay = ref<Order | null>(null);
+
 const availableStatuses = computed(() => [
+  { value: 'PendingPayment', title: t('orders.status.pendingpayment') },
   { value: 'Paid', title: t('orders.status.paid') },
   { value: 'Processing', title: t('orders.status.processing') },
   { value: 'Shipped', title: t('orders.status.shipped') },
@@ -509,15 +588,24 @@ onMounted(async () => {
 });
 
 async function loadOrders() {
-  await orderStore.fetchOrders(authStore.user?.username);
+  await orderStore.fetchOrders(authStore.isAdmin ? undefined : authStore.user?.username);
+}
+
+function canRequestReturn(order: Order): boolean {
+  const blockedStatuses = ['Cancelled', 'PendingPayment', 'Returned', 'ReturnRequested'];
+  const blockedReturnStatuses = ['Pending', 'Approved', 'Completed'];
+  return !blockedStatuses.includes(order.status) && !blockedReturnStatuses.includes(order.returnStatus);
 }
 
 function getStatusColor(status: string) {
-  switch (status.toLowerCase()) {
+  switch ((status || '').toLowerCase()) {
+    case 'pendingpayment': return 'amber-darken-2';
     case 'paid': return 'success';
     case 'completed': return 'success';
+    case 'delivered': return 'teal';
     case 'processing': return 'info';
     case 'shipped': return 'secondary';
+    case 'returnrequested': return 'orange-darken-1';
     case 'returned': return 'warning';
     case 'cancelled': return 'error';
     default: return 'primary';
@@ -525,15 +613,20 @@ function getStatusColor(status: string) {
 }
 
 function formatStatus(status: string) {
-  switch (status.toLowerCase()) {
-    case 'paid': return t('orders.status.paid');
-    case 'completed': return t('orders.status.completed');
-    case 'processing': return t('orders.status.processing');
-    case 'shipped': return t('orders.status.shipped');
-    case 'returned': return t('orders.status.returned');
-    case 'cancelled': return t('orders.status.cancelled');
-    default: return status;
-  }
+  const key = (status || '').toLowerCase();
+  const map: Record<string, string> = {
+    created: t('orders.status.created'),
+    pendingpayment: t('orders.status.pendingpayment'),
+    paid: t('orders.status.paid'),
+    completed: t('orders.status.completed'),
+    processing: t('orders.status.processing'),
+    shipped: t('orders.status.shipped'),
+    delivered: t('orders.status.delivered'),
+    returnrequested: t('orders.status.returnrequested'),
+    returned: t('orders.status.returned'),
+    cancelled: t('orders.status.cancelled')
+  };
+  return map[key] || status;
 }
 
 function getTrackingUrl(order: Order): string {
@@ -542,6 +635,19 @@ function getTrackingUrl(order: Order): string {
     return `https://tracktrace.dpd.com.pl/findParcel?p1=${encodeURIComponent(tr)}`;
   }
   return `https://inpost.pl/sledzenie-przesylek?number=${encodeURIComponent(tr)}`;
+}
+
+function openPayNow(order: Order) {
+  orderToPay.value = order;
+  payNowOpen.value = true;
+}
+
+async function onPayNowSuccess(payload: { transactionId: string }) {
+  payNowOpen.value = false;
+  if (orderToPay.value) {
+    signalrStore.addNotification('success', t('notifications.orderSuccess', { id: orderToPay.value.id, txId: payload.transactionId }));
+  }
+  await loadOrders();
 }
 
 async function openInvoiceDialog(order: Order) {
@@ -558,7 +664,51 @@ async function openInvoiceDialog(order: Order) {
 }
 
 function printInvoice() {
-  window.print();
+  const el = document.getElementById('printableInvoice');
+  if (!el) {
+    window.print();
+    return;
+  }
+
+  const printWin = window.open('', '_blank', 'width=900,height=750');
+  if (!printWin) {
+    window.print();
+    return;
+  }
+
+  printWin.document.write(`<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${currentInvoice.value?.invoiceNumber || 'Faktura VAT'}</title>
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; color: #111; margin: 24px; font-size: 12px; }
+    h1, h2, .text-h5, .text-h6 { margin: 0 0 6px 0; color: #004d40; }
+    .d-flex { display: flex; }
+    .justify-space-between { justify-content: space-between; }
+    .justify-end { justify-content: flex-end; }
+    .text-right { text-align: right; }
+    .text-center { text-align: center; }
+    .mb-4 { margin-bottom: 16px; }
+    .pb-4 { padding-bottom: 12px; }
+    .border-b { border-bottom: 1px solid #cbd5e1; }
+    .v-row { display: flex; gap: 16px; margin-bottom: 16px; }
+    .v-col { flex: 1; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px; background: #f8fafc; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+    th { background: #00695c; color: #fff; padding: 7px; border: 1px solid #004d40; text-align: left; }
+    td { padding: 7px; border: 1px solid #cbd5e1; }
+    .font-weight-bold, .font-weight-black { font-weight: 700; }
+    @media print { body { margin: 10mm; } }
+  </style>
+</head>
+<body>${el.innerHTML}</body>
+</html>`);
+  printWin.document.close();
+  printWin.focus();
+  setTimeout(() => {
+    printWin.print();
+    printWin.close();
+  }, 250);
 }
 
 function openReturnDialog(order: Order) {
@@ -583,6 +733,16 @@ async function submitReturn() {
     await loadOrders();
   } catch (err: any) {
     signalrStore.addNotification('error', err.message || t('notifications.returnError'));
+  }
+}
+
+async function handleResolveReturn(orderId: number, approved: boolean) {
+  try {
+    await orderStore.resolveReturn(orderId, approved);
+    signalrStore.addNotification('success', t('admin.returnResolvedToast', { id: orderId }));
+    await loadOrders();
+  } catch (err: any) {
+    signalrStore.addNotification('error', err.message || t('errors.returnResolveError'));
   }
 }
 
@@ -613,10 +773,6 @@ async function saveOrderStatus() {
 </script>
 
 <style scoped>
-.gap-2 {
-  gap: 8px;
-}
-
 .invoice-table {
   border-collapse: collapse;
 }
@@ -624,28 +780,5 @@ async function saveOrderStatus() {
 .invoice-table th,
 .invoice-table td {
   border: 1px solid #e0e0e0;
-}
-
-@media print {
-  body * {
-    visibility: hidden;
-  }
-  .printable-area,
-  .printable-area * {
-    visibility: visible;
-  }
-  .printable-area {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-    margin: 0;
-    padding: 20px;
-    background: white !important;
-    color: black !important;
-  }
-  .no-print {
-    display: none !important;
-  }
 }
 </style>

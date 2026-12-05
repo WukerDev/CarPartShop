@@ -3,6 +3,7 @@ import { signalRService } from '@/services/signalrClient';
 import { useCatalogStore } from './catalogStore';
 import { useOrderStore } from './orderStore';
 import { useNotificationStore } from './notificationStore';
+import { useWishlistStore } from './wishlistStore';
 import i18n from '@/plugins/i18n';
 
 export interface NotificationItem {
@@ -15,40 +16,62 @@ export interface NotificationItem {
 export const useSignalRStore = defineStore('signalr', {
   state: () => ({
     connected: false,
+    listenersRegistered: false,
     notifications: [] as NotificationItem[],
+    toastQueue: [] as NotificationItem[],
     activeToast: null as NotificationItem | null
   }),
 
   actions: {
-    init() {
-      signalRService.startConnection();
+    async init() {
+      if (!this.listenersRegistered) {
+        this.listenersRegistered = true;
 
-      signalRService.onOrderStatusChanged((orderId, status, message) => {
-        const orderStore = useOrderStore();
-        orderStore.updateOrderStatus(orderId, status);
-        this.addNotification('info', i18n.global.t('signalr.orderStatus', { orderId, message }));
-      });
+        signalRService.onOrderStatusChanged((orderId, status, message) => {
+          const orderStore = useOrderStore();
+          orderStore.updateOrderStatus(orderId, status);
+          this.addNotification('info', i18n.global.t('signalr.orderStatus', { orderId, message }));
+        });
 
-      signalRService.onStockUpdate((partId, newStock) => {
-        const catalogStore = useCatalogStore();
-        catalogStore.updateStock(partId, newStock);
-      });
+        signalRService.onStockUpdate((partId, newStock) => {
+          const catalogStore = useCatalogStore();
+          const wishlistStore = useWishlistStore();
+          catalogStore.updateStock(partId, newStock);
+          wishlistStore.updateStock(partId, newStock);
+        });
 
-      signalRService.onReturnUpdate((orderId, returnStatus, message) => {
-        this.addNotification('warning', i18n.global.t('signalr.returnUpdate', { orderId, message }));
-      });
+        signalRService.onReturnUpdate((orderId, _returnStatus, message) => {
+          this.addNotification('warning', i18n.global.t('signalr.returnUpdate', { orderId, message }));
+        });
 
-      signalRService.onOrderPlaced((orderId, customerName, total) => {
-        this.addNotification('success', i18n.global.t('signalr.orderPlaced', { orderId, customerName, total: total.toFixed(2) }));
-      });
+        signalRService.onOrderPlaced((orderId, customerName, total) => {
+          this.addNotification('success', i18n.global.t('signalr.orderPlaced', { orderId, customerName, total: total.toFixed(2) }));
+        });
 
-      signalRService.onNotification((notif, unreadCount) => {
-        const notificationStore = useNotificationStore();
-        notificationStore.addNotification(notif, unreadCount);
-        this.addNotification('info', `📢 ${notif.title || 'Nowe powiadomienie'}: ${notif.message || ''}`);
-      });
+        signalRService.onNotification((notif, unreadCount) => {
+          const notificationStore = useNotificationStore();
+          notificationStore.addNotification(notif, unreadCount);
+          const fallbackTitle = i18n.global.t('navbar.notificationsTitle');
+          this.addNotification('info', `📢 ${notif.title || fallbackTitle}: ${notif.message || ''}`);
+        });
 
-      this.connected = true;
+        signalRService.onNotificationRead((id, unreadCount) => {
+          const notificationStore = useNotificationStore();
+          notificationStore.applyRemoteRead(id, unreadCount);
+        });
+
+        signalRService.onAllNotificationsRead(() => {
+          const notificationStore = useNotificationStore();
+          notificationStore.applyRemoteAllRead();
+        });
+      }
+
+      this.connected = await signalRService.startConnection();
+    },
+
+    async reconnectWithAuth() {
+      await signalRService.stopConnection();
+      this.connected = await signalRService.startConnection();
     },
 
     addNotification(type: 'info' | 'success' | 'warning' | 'error', message: string) {
@@ -59,11 +82,19 @@ export const useSignalRStore = defineStore('signalr', {
         timestamp: new Date()
       };
       this.notifications.unshift(item);
-      this.activeToast = item;
+      if (!this.activeToast) {
+        this.activeToast = item;
+      } else {
+        this.toastQueue.push(item);
+      }
     },
 
     clearToast() {
-      this.activeToast = null;
+      if (this.toastQueue.length > 0) {
+        this.activeToast = this.toastQueue.shift() || null;
+      } else {
+        this.activeToast = null;
+      }
     }
   }
 });

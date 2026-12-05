@@ -24,20 +24,24 @@
         <v-row>
           <v-col cols="12" sm="5">
             <v-img
-              :src="part.imageUrl"
+              :src="part.imageUrl || '/images/parts/generic-part.svg'"
               aspect-ratio="1"
               contain
               class="rounded-lg border w-100 bg-white pa-4"
               style="aspect-ratio: 1 / 1;"
-            ></v-img>
+            >
+              <template #error>
+                <v-img src="/images/parts/generic-part.svg" contain class="w-100 h-100 pa-2"></v-img>
+              </template>
+            </v-img>
           </v-col>
 
           <v-col cols="12" sm="7" class="d-flex flex-column justify-space-between">
             <div>
               <h2 class="text-h6 font-weight-bold text-white mb-2">{{ part.name }}</h2>
               <div class="d-flex align-center mb-3">
-                <v-rating :model-value="part.rating" color="amber" density="compact" size="small" readonly half-increments></v-rating>
-                <span class="text-caption text-grey ml-2 font-weight-bold">{{ part.rating.toFixed(1) }} / 5.0</span>
+                <v-rating :model-value="displayedRating" color="amber" density="compact" size="small" readonly half-increments></v-rating>
+                <span class="text-caption text-grey ml-2 font-weight-bold">{{ displayedRating.toFixed(1) }} / 5.0</span>
               </div>
 
               <div class="text-h5 font-weight-black text-primary mb-3">
@@ -64,6 +68,7 @@
                 variant="outlined"
                 style="max-width: 100px;"
                 :disabled="part.stockQuantity <= 0"
+                @blur="normalizeQuantity"
               ></v-text-field>
 
               <v-btn
@@ -186,6 +191,7 @@ import { ref, computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { CarPart, ProductReview } from '@/types';
 import { useCartStore } from '@/stores/cartStore';
+import { useCatalogStore } from '@/stores/catalogStore';
 import { useSignalRStore } from '@/stores/signalrStore';
 import { useWishlistStore } from '@/stores/wishlistStore';
 import { useAuthStore } from '@/stores/authStore';
@@ -202,6 +208,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const cartStore = useCartStore();
+const catalogStore = useCatalogStore();
 const signalrStore = useSignalRStore();
 const wishlistStore = useWishlistStore();
 const authStore = useAuthStore();
@@ -212,17 +219,20 @@ const loadingReviews = ref(false);
 const showAddReview = ref(false);
 const submittingReview = ref(false);
 const newRating = ref(5);
-const newAuthor = ref(authStore.userName || 'Klient');
+const newAuthor = ref(authStore.userName || t('navbar.clientRole'));
 const newComment = ref('');
+const localRatingOverride = ref<number | null>(null);
 
 const isWishlisted = computed(() => props.part ? wishlistStore.hasItem(props.part.id) : false);
+const displayedRating = computed(() => localRatingOverride.value ?? props.part?.rating ?? 5.0);
 
 watch(() => props.part, async (newPart) => {
   quantity.value = 1;
   showAddReview.value = false;
-  newAuthor.value = authStore.userName || 'Klient';
+  newAuthor.value = authStore.userName || t('navbar.clientRole');
   newComment.value = '';
   newRating.value = 5;
+  localRatingOverride.value = null;
   if (newPart) {
     loadingReviews.value = true;
     try {
@@ -236,6 +246,12 @@ watch(() => props.part, async (newPart) => {
     reviews.value = [];
   }
 }, { immediate: true });
+
+function normalizeQuantity() {
+  if (!props.part) return;
+  const parsed = Math.floor(Number(quantity.value) || 1);
+  quantity.value = Math.max(1, Math.min(parsed, Math.max(1, props.part.stockQuantity)));
+}
 
 function toggleWishlist() {
   if (!props.part) return;
@@ -252,7 +268,12 @@ async function submitReview() {
   if (!props.part || !newComment.value.trim()) return;
   submittingReview.value = true;
   try {
-    const res = await api.addPartReview(props.part.id, newAuthor.value.trim() || 'Klient', newRating.value, newComment.value.trim());
+    const res = await api.addPartReview(
+      props.part.id,
+      newAuthor.value.trim() || t('navbar.clientRole'),
+      newRating.value,
+      newComment.value.trim()
+    );
     reviews.value.unshift({
       id: res.id,
       carPartId: props.part.id,
@@ -262,7 +283,8 @@ async function submitReview() {
       createdAt: res.createdAt
     });
     if (res.updatedPartRating) {
-      props.part.rating = res.updatedPartRating;
+      localRatingOverride.value = res.updatedPartRating;
+      catalogStore.updatePartRating(props.part.id, res.updatedPartRating);
     }
     showAddReview.value = false;
     newComment.value = '';
@@ -280,15 +302,10 @@ function formatDate(iso: string) {
 }
 
 function addToCart() {
-  if (!props.part) return;
+  if (!props.part || props.part.stockQuantity <= 0) return;
+  normalizeQuantity();
   cartStore.addItem(props.part, quantity.value);
   signalrStore.addNotification('success', t('notifications.addedToCartCount', { count: quantity.value, name: props.part.name }));
   emit('update:modelValue', false);
 }
 </script>
-
-<style scoped>
-.gap-3 {
-  gap: 12px;
-}
-</style>

@@ -25,6 +25,10 @@ services:
     environment:
       KEYCLOAK_ADMIN: admin
       KEYCLOAK_ADMIN_PASSWORD: admin
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/carpartshop
+      KC_DB_USERNAME: postgres
+      KC_DB_PASSWORD: postgres
       KC_HTTP_RELATIVE_PATH: /identity
       KC_HEALTH_ENABLED: "true"
       KC_METRICS_ENABLED: "true"
@@ -44,6 +48,7 @@ services:
     container_name: carpartshop_backend
     restart: always
     environment:
+      DatabaseProvider: "PostgreSql"
       ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=carpartshop;Username=postgres;Password=postgres"
       Authentication__Authority: "http://keycloak:8080/identity/realms/carpartshop"
       Authentication__Audience: "account"

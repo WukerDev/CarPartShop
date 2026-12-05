@@ -28,11 +28,12 @@ jobs:
           dotnet-version: '10.0.x'
         continue-on-error: true
 
-      - name: Fallback Setup .NET SDK
+      - name: Fallback Setup .NET SDK (Preview)
         if: steps.setup-dotnet.outcome != 'success'
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
+          dotnet-quality: 'preview'
 
       - name: Restore Backend Solution
         run: dotnet restore src/Backend/CarPartShop.Backend.sln
@@ -57,11 +58,12 @@ jobs:
           dotnet-version: '10.0.x'
         continue-on-error: true
 
-      - name: Fallback Setup .NET SDK
+      - name: Fallback Setup .NET SDK (Preview)
         if: steps.setup-dotnet.outcome != 'success'
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
+          dotnet-quality: 'preview'
 
       - name: Restore Gateway Solution
         run: dotnet restore src/Gateway/CarPartShop.Gateway.sln
@@ -133,11 +135,12 @@ jobs:
           dotnet-version: '10.0.x'
         continue-on-error: true
 
-      - name: Fallback Setup .NET SDK
+      - name: Fallback Setup .NET SDK (Preview)
         if: steps.setup-dotnet-somee.outcome != 'success'
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
+          dotnet-quality: 'preview'
         continue-on-error: true
 
       - name: Build Frontend SPA
@@ -151,9 +154,10 @@ jobs:
         continue-on-error: true
         run: |
           dotnet publish src/Backend/CarPartShop.Backend/CarPartShop.Backend.csproj -c Release -o dist-package
-          mkdir -p dist-package/wwwroot
+          mkdir -p dist-package/wwwroot dist-package/App_Data
           cp -r src/Frontend/dist/* dist-package/wwwroot/
           cp src/Backend/CarPartShop.Backend/appsettings.Somee.json dist-package/appsettings.json
+          rm -f dist-package/appsettings.Development.json
           cp src/Backend/CarPartShop.Backend/web.config dist-package/web.config
 
       - name: Upload Somee Deployment Artifact

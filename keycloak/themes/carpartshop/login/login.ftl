@@ -50,8 +50,14 @@
                 </button>
             </form>
 
+            <#if realm.password && realm.registrationAllowed && !registrationDisabled??>
+                <div class="footer-notice" style="margin-top: 12px;">
+                    <span>Nie masz konta? <a href="${url.registrationUrl}" style="color: #2dd4bf; font-weight: 700; text-decoration: none;">Zarejestruj się</a></span>
+                </div>
+            </#if>
+
             <div class="footer-notice">
-                <span>Zabezpieczone przez Keycloak OIDC &middot; CarPartShop</span>
+                <span>Zabezpieczone przez Keycloak OIDC &middot; AutoParts Pro</span>
             </div>
         </div>
     </div>

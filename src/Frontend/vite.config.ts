@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
 import vuetify from 'vite-plugin-vuetify';
 import { fileURLToPath, URL } from 'node:url';
@@ -33,7 +33,15 @@ export default defineConfig({
       '/carpartshop': {
         target: 'http://localhost:5001',
         changeOrigin: true
+      },
+      '/images': {
+        target: 'http://localhost:5001',
+        changeOrigin: true
+      },
+      '/identity': {
+        target: 'http://localhost:8080',
+        changeOrigin: true
       }
     }
   }
-} as any);
+});

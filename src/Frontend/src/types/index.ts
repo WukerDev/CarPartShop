@@ -39,16 +39,21 @@ export interface OrderItem {
 
 export interface Order {
   id: number;
+  userId?: string;
   customerName: string;
   email: string;
   phone: string;
   shippingAddress: string;
+  buyerNip?: string;
   status: string;
+  shippingCost?: number;
   totalPrice: number;
   createdAt: string;
   paymentMethod: string;
+  transactionId?: string;
   returnStatus: string;
   returnReason?: string;
+  returnComments?: string;
   trackingNumber?: string;
   courierName?: string;
   discountCode?: string;
@@ -71,6 +76,7 @@ export interface CouponValidationResult {
   code: string;
   discountPercent: number;
   discountFixed: number;
+  minOrderAmount?: number;
   discountAmount: number;
   description: string;
   message?: string;
@@ -82,6 +88,7 @@ export interface ShippingProfile {
   phone: string;
   shippingAddress: string;
   courierName?: string;
+  companyNip?: string;
 }
 
 export interface InvoiceSeller {
@@ -97,6 +104,7 @@ export interface InvoiceSeller {
 
 export interface InvoiceBuyer {
   name: string;
+  nip?: string;
   email: string;
   phone: string;
   address: string;
@@ -122,10 +130,12 @@ export interface InvoiceData {
   saleDate: string;
   paymentDueDate: string;
   paymentMethod: string;
+  transactionId?: string;
   paymentStatus: string;
   seller: InvoiceSeller;
   buyer: InvoiceBuyer;
   items: InvoiceItem[];
+  shippingCost?: number;
   discountCode?: string;
   discountAmount?: number;
   trackingNumber?: string;
@@ -142,6 +152,7 @@ export interface ReturnRequestPayload {
   orderId: number;
   reason: string;
   comments?: string;
+  autoApprove?: boolean;
 }
 
 export interface Vehicle {
@@ -152,10 +163,27 @@ export interface Vehicle {
   yearTo: number;
 }
 
+export interface VinDecodeResult {
+  valid: boolean;
+  vin: string;
+  wmi: string;
+  vds: string;
+  make: string;
+  model: string;
+  year: number;
+  summary: string;
+  message?: string;
+}
+
+export interface SampleVin {
+  vin: string;
+  label: string;
+}
+
 export interface PaymentPayload {
   orderId: number;
   amount: number;
-  paymentMethod: 'Card' | 'Blik' | 'Transfer';
+  paymentMethod: 'Card' | 'Blik' | 'Transfer' | string;
   cardNumber?: string;
   cardExpiry?: string;
   cardCvv?: string;
@@ -163,10 +191,17 @@ export interface PaymentPayload {
 }
 
 export interface User {
+  id?: number;
   username: string;
   email: string;
+  fullName?: string;
+  phone?: string;
+  shippingAddress?: string;
+  preferredCourier?: string;
+  companyNip?: string;
   roles: string[];
   token: string | null;
+  createdAt?: string;
 }
 
 export interface CreatePartPayload {
@@ -207,4 +242,63 @@ export interface NotificationsResponse {
   unreadCount: number;
   totalCount: number;
   notifications: AppNotification[];
+}
+
+export interface CouponItem {
+  id: number;
+  code: string;
+  description: string;
+  discountPercent: number;
+  discountFixed: number;
+  minOrderAmount: number;
+  isActive: boolean;
+  maxUses?: number | null;
+  usedCount: number;
+  expiresAt?: string;
+}
+
+export interface AdminReturnItem {
+  id: number;
+  orderId: number;
+  customerName: string;
+  customerEmail: string;
+  orderTotal: number;
+  reason: string;
+  comments: string;
+  adminNotes: string;
+  status: string;
+  requestedAt: string;
+  resolvedAt: string;
+}
+
+export interface AdminDashboardData {
+  totalRevenue: number;
+  totalOrders: number;
+  paidOrdersCount: number;
+  averageOrderValue: number;
+  totalParts: number;
+  totalStockUnits: number;
+  totalUsers: number;
+  totalReviews: number;
+  activeCouponsCount: number;
+  pendingReturnsCount: number;
+  lowStockCount: number;
+  ordersByStatus: Record<string, number>;
+  topSellingParts: {
+    partId: number;
+    partName: string;
+    partNumber: string;
+    soldQuantity: number;
+    revenue: number;
+  }[];
+  lowStockParts: {
+    id: number;
+    name: string;
+    partNumber: string;
+    manufacturer: string;
+    categoryName: string;
+    price: number;
+    stockQuantity: number;
+  }[];
+  returnRequests: AdminReturnItem[];
 }

@@ -47,16 +47,6 @@ public class CatalogGrpcService : CatalogService.CatalogServiceBase
             query = query.Where(p => p.CategoryId == request.CategoryId);
         }
 
-        if (request.HasSearch && !string.IsNullOrWhiteSpace(request.Search))
-        {
-            var search = request.Search.ToLower();
-            query = query.Where(p =>
-                p.Name.ToLower().Contains(search) ||
-                p.PartNumber.ToLower().Contains(search) ||
-                p.Manufacturer.ToLower().Contains(search) ||
-                p.Compatibility.ToLower().Contains(search));
-        }
-
         if (request.HasMinPrice && request.MinPrice > 0)
         {
             query = query.Where(p => (double)p.Price >= request.MinPrice);
@@ -72,8 +62,19 @@ public class CatalogGrpcService : CatalogService.CatalogServiceBase
             query = query.Where(p => p.StockQuantity > 0);
         }
 
-        var totalCount = await query.CountAsync();
-        var parts = await query.OrderBy(p => p.Name).ToListAsync();
+        var parts = await query.ToListAsync();
+        if (request.HasSearch && !string.IsNullOrWhiteSpace(request.Search))
+        {
+            var search = request.Search.Trim();
+            parts = parts.Where(p =>
+                p.Name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                p.PartNumber.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                p.Manufacturer.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                p.Compatibility.Contains(search, StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+
+        parts = parts.OrderBy(p => p.Name).ToList();
+        var totalCount = parts.Count;
 
         var response = new GetPartsResponse
         {

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.SignalR;
@@ -100,6 +101,7 @@ public class NotificationsController : ControllerBase
         });
     }
 
+    [Authorize(Roles = "admin")]
     [HttpPost]
     public async Task<IActionResult> CreateNotification([FromBody] CreateNotificationDto dto)
     {
@@ -131,6 +133,7 @@ public class NotificationsController : ControllerBase
         return CreatedAtAction(nameof(GetNotifications), new { id = notification.Id }, notification);
     }
 
+    [Authorize(Roles = "admin")]
     [HttpDelete("{id:int}")]
     public async Task<IActionResult> DeleteNotification(int id)
     {

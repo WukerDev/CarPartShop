@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { api } from '@/services/api';
 import type { AppNotification } from '@/types';
+import i18n from '@/plugins/i18n';
 
 export const useNotificationStore = defineStore('notifications', {
   state: () => ({
@@ -24,7 +25,7 @@ export const useNotificationStore = defineStore('notifications', {
         this.notifications = res.notifications;
         this.unreadCount = res.unreadCount;
       } catch (err: any) {
-        this.error = err.message || 'Nie udało się pobrać powiadomień';
+        this.error = err.message || i18n.global.t('errors.notificationsLoadError');
       } finally {
         this.loading = false;
       }
@@ -40,7 +41,7 @@ export const useNotificationStore = defineStore('notifications', {
         const res = await api.markNotificationAsRead(id);
         this.unreadCount = res.unreadCount;
       } catch (err: any) {
-        console.error('Błąd oznaczania powiadomienia:', err);
+        console.error(err);
       }
     },
 
@@ -50,8 +51,19 @@ export const useNotificationStore = defineStore('notifications', {
         this.unreadCount = 0;
         await api.markAllNotificationsAsRead();
       } catch (err: any) {
-        console.error('Błąd oznaczania wszystkich powiadomień:', err);
+        console.error(err);
       }
+    },
+
+    applyRemoteRead(id: number, unreadCount: number) {
+      const item = this.notifications.find(n => n.id === id);
+      if (item) item.isRead = true;
+      this.unreadCount = unreadCount;
+    },
+
+    applyRemoteAllRead() {
+      this.notifications.forEach(n => { n.isRead = true; });
+      this.unreadCount = 0;
     },
 
     addNotification(notif: AppNotification, unreadCount?: number) {
@@ -64,6 +76,18 @@ export const useNotificationStore = defineStore('notifications', {
           this.unreadCount++;
         }
       }
+    },
+
+    async broadcastNotification(payload: { title: string; message: string; type?: string; link?: string }) {
+      const created = await api.createNotification(payload);
+      this.addNotification(created);
+      return created;
+    },
+
+    async deleteNotification(id: number) {
+      const res = await api.deleteNotification(id);
+      this.notifications = this.notifications.filter(n => n.id !== id);
+      this.unreadCount = res.unreadCount;
     }
   }
 });

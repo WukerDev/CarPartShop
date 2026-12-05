@@ -1,4 +1,22 @@
-import type { Category, CarPart, Order, ReturnRequestPayload, PaymentPayload, ProductReview, CouponValidationResult, InvoiceData, CreatePartPayload, UpdatePartPayload, AppNotification, NotificationsResponse } from '@/types';
+import type {
+  Category,
+  CarPart,
+  Order,
+  ReturnRequestPayload,
+  PaymentPayload,
+  ProductReview,
+  CouponValidationResult,
+  InvoiceData,
+  CreatePartPayload,
+  UpdatePartPayload,
+  AppNotification,
+  NotificationsResponse,
+  VinDecodeResult,
+  SampleVin,
+  AdminDashboardData,
+  CouponItem,
+  User
+} from '@/types';
 import i18n from '@/plugins/i18n';
 
 class ApiService {
@@ -17,6 +35,82 @@ class ApiService {
     return headers;
   }
 
+  // --- AUTH & PROFILE ---
+  async authLogin(username: string, password: string): Promise<{ token: string; user: Omit<User, 'token'> }> {
+    const res = await fetch(`${this.getBaseUrl()}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: i18n.global.t('errors.invalidCredentials') }));
+      throw new Error(err.message || i18n.global.t('errors.invalidCredentials'));
+    }
+    return await res.json();
+  }
+
+  async authRegister(payload: {
+    username: string;
+    email: string;
+    password: string;
+    fullName?: string;
+    phone?: string;
+    shippingAddress?: string;
+  }): Promise<{ token: string; user: Omit<User, 'token'> }> {
+    const res = await fetch(`${this.getBaseUrl()}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: i18n.global.t('errors.registerError') }));
+      throw new Error(err.message || i18n.global.t('errors.registerError'));
+    }
+    return await res.json();
+  }
+
+  async getProfile(): Promise<Omit<User, 'token'>> {
+    const res = await fetch(`${this.getBaseUrl()}/api/auth/profile`, {
+      headers: this.getHeaders()
+    });
+    if (!res.ok) throw new Error(i18n.global.t('errors.profileLoadError'));
+    return await res.json();
+  }
+
+  async updateProfile(payload: {
+    fullName: string;
+    email: string;
+    phone?: string;
+    shippingAddress?: string;
+    preferredCourier?: string;
+    companyNip?: string;
+  }): Promise<Omit<User, 'token'>> {
+    const res = await fetch(`${this.getBaseUrl()}/api/auth/profile`, {
+      method: 'PUT',
+      headers: this.getHeaders(),
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: i18n.global.t('errors.profileSaveError') }));
+      throw new Error(err.message || i18n.global.t('errors.profileSaveError'));
+    }
+    return await res.json();
+  }
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<{ success: boolean; message: string }> {
+    const res = await fetch(`${this.getBaseUrl()}/api/auth/password`, {
+      method: 'PUT',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ currentPassword, newPassword })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: i18n.global.t('errors.passwordChangeError') }));
+      throw new Error(err.message || i18n.global.t('errors.passwordChangeError'));
+    }
+    return await res.json();
+  }
+
+  // --- CATALOG & VEHICLES ---
   async getCategories(): Promise<Category[]> {
     const res = await fetch(`${this.getBaseUrl()}/api/catalog/categories`, {
       headers: this.getHeaders()
@@ -34,16 +128,18 @@ class ApiService {
     carMake?: string;
     carModel?: string;
     carYear?: number;
+    sortBy?: string;
   }): Promise<{ parts: CarPart[]; totalCount: number }> {
     const query = new URLSearchParams();
     if (params?.categoryId) query.append('categoryId', params.categoryId.toString());
     if (params?.search) query.append('search', params.search);
-    if (params?.minPrice) query.append('minPrice', params.minPrice.toString());
-    if (params?.maxPrice) query.append('maxPrice', params.maxPrice.toString());
+    if (params?.minPrice && params.minPrice > 0) query.append('minPrice', params.minPrice.toString());
+    if (params?.maxPrice && params.maxPrice > 0) query.append('maxPrice', params.maxPrice.toString());
     if (params?.inStockOnly) query.append('inStockOnly', 'true');
     if (params?.carMake) query.append('carMake', params.carMake);
     if (params?.carModel) query.append('carModel', params.carModel);
     if (params?.carYear) query.append('carYear', params.carYear.toString());
+    if (params?.sortBy) query.append('sortBy', params.sortBy);
 
     const res = await fetch(`${this.getBaseUrl()}/api/catalog/parts?${query.toString()}`, {
       headers: this.getHeaders()
@@ -78,6 +174,25 @@ class ApiService {
     return await res.json();
   }
 
+  async decodeVin(vin: string): Promise<VinDecodeResult> {
+    const res = await fetch(`${this.getBaseUrl()}/api/vehicle/vin/${encodeURIComponent(vin.trim())}`, {
+      headers: this.getHeaders()
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: i18n.global.t('errors.vinDecodeError') }));
+      throw new Error(err.message || i18n.global.t('errors.vinDecodeError'));
+    }
+    return await res.json();
+  }
+
+  async getSampleVins(): Promise<SampleVin[]> {
+    const res = await fetch(`${this.getBaseUrl()}/api/vehicle/sample-vins`, {
+      headers: this.getHeaders()
+    });
+    if (!res.ok) return [];
+    return await res.json();
+  }
+
   async getPartById(id: number): Promise<CarPart> {
     const res = await fetch(`${this.getBaseUrl()}/api/catalog/parts/${id}`, {
       headers: this.getHeaders()
@@ -86,6 +201,44 @@ class ApiService {
     return await res.json();
   }
 
+  // --- WISHLIST ---
+  async getWishlist(): Promise<CarPart[]> {
+    const res = await fetch(`${this.getBaseUrl()}/api/wishlist`, {
+      headers: this.getHeaders()
+    });
+    if (!res.ok) return [];
+    return await res.json();
+  }
+
+  async addToWishlist(partId: number): Promise<CarPart> {
+    const res = await fetch(`${this.getBaseUrl()}/api/wishlist/${partId}`, {
+      method: 'POST',
+      headers: this.getHeaders()
+    });
+    if (!res.ok) throw new Error(i18n.global.t('errors.wishlistError'));
+    return await res.json();
+  }
+
+  async removeFromWishlist(partId: number): Promise<{ success: boolean }> {
+    const res = await fetch(`${this.getBaseUrl()}/api/wishlist/${partId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders()
+    });
+    if (!res.ok) throw new Error(i18n.global.t('errors.wishlistError'));
+    return await res.json();
+  }
+
+  async syncWishlist(partIds: number[]): Promise<CarPart[]> {
+    const res = await fetch(`${this.getBaseUrl()}/api/wishlist/sync`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ partIds })
+    });
+    if (!res.ok) return [];
+    return await res.json();
+  }
+
+  // --- ORDERS, PAYMENTS & RETURNS ---
   async createOrder(payload: {
     customerName: string;
     email: string;
@@ -94,6 +247,8 @@ class ApiService {
     paymentMethod: string;
     courierName?: string;
     discountCode?: string;
+    deferPayment?: boolean;
+    buyerNip?: string;
     items: { partId: number; quantity: number }[];
   }): Promise<Order> {
     const res = await fetch(`${this.getBaseUrl()}/api/orders`, {
@@ -117,7 +272,13 @@ class ApiService {
     return await res.json();
   }
 
-  async requestReturn(payload: ReturnRequestPayload): Promise<{ success: boolean; message: string; orderId: number; newStatus: string }> {
+  async requestReturn(payload: ReturnRequestPayload): Promise<{
+    success: boolean;
+    message: string;
+    orderId: number;
+    newStatus: string;
+    returnStatus?: string;
+  }> {
     const res = await fetch(`${this.getBaseUrl()}/api/orders/return`, {
       method: 'POST',
       headers: this.getHeaders(),
@@ -130,7 +291,25 @@ class ApiService {
     return await res.json();
   }
 
-  async processPayment(payload: PaymentPayload): Promise<{ success: boolean; transactionId: string; message: string }> {
+  async resolveReturn(orderId: number, approved: boolean, adminNotes?: string): Promise<Order> {
+    const res = await fetch(`${this.getBaseUrl()}/api/orders/${orderId}/return-decision`, {
+      method: 'PUT',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ approved, adminNotes })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: i18n.global.t('errors.returnResolveError') }));
+      throw new Error(err.message || i18n.global.t('errors.returnResolveError'));
+    }
+    return await res.json();
+  }
+
+  async processPayment(payload: PaymentPayload): Promise<{
+    success: boolean;
+    transactionId: string;
+    trackingNumber?: string;
+    message: string;
+  }> {
     const res = await fetch(`${this.getBaseUrl()}/api/payment/process`, {
       method: 'POST',
       headers: this.getHeaders(),
@@ -230,8 +409,8 @@ class ApiService {
       body: JSON.stringify({ status, trackingNumber, courierName })
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: 'Błąd zmiany statusu zamówienia' }));
-      throw new Error(err.message || 'Błąd zmiany statusu zamówienia');
+      const err = await res.json().catch(() => ({ message: i18n.global.t('errors.orderStatusError') }));
+      throw new Error(err.message || i18n.global.t('errors.orderStatusError'));
     }
     return await res.json();
   }
@@ -243,8 +422,8 @@ class ApiService {
       body: JSON.stringify(payload)
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: 'Błąd tworzenia części' }));
-      throw new Error(err.message || 'Błąd tworzenia części');
+      const err = await res.json().catch(() => ({ message: i18n.global.t('errors.partCreateError') }));
+      throw new Error(err.message || i18n.global.t('errors.partCreateError'));
     }
     return await res.json();
   }
@@ -256,8 +435,8 @@ class ApiService {
       body: JSON.stringify(payload)
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: 'Błąd aktualizacji części' }));
-      throw new Error(err.message || 'Błąd aktualizacji części');
+      const err = await res.json().catch(() => ({ message: i18n.global.t('errors.partUpdateError') }));
+      throw new Error(err.message || i18n.global.t('errors.partUpdateError'));
     }
     return await res.json();
   }
@@ -268,18 +447,19 @@ class ApiService {
       headers: this.getHeaders()
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: 'Błąd usuwania części' }));
-      throw new Error(err.message || 'Błąd usuwania części');
+      const err = await res.json().catch(() => ({ message: i18n.global.t('errors.partDeleteError') }));
+      throw new Error(err.message || i18n.global.t('errors.partDeleteError'));
     }
     return await res.json();
   }
 
+  // --- NOTIFICATIONS ---
   async getNotifications(unreadOnly = false): Promise<NotificationsResponse> {
     const query = unreadOnly ? '?unreadOnly=true' : '';
     const res = await fetch(`${this.getBaseUrl()}/api/notifications${query}`, {
       headers: this.getHeaders()
     });
-    if (!res.ok) throw new Error('Błąd ładowania powiadomień');
+    if (!res.ok) throw new Error(i18n.global.t('errors.notificationsLoadError'));
     return await res.json();
   }
 
@@ -288,7 +468,7 @@ class ApiService {
       method: 'PUT',
       headers: this.getHeaders()
     });
-    if (!res.ok) throw new Error('Błąd oznaczania powiadomienia');
+    if (!res.ok) throw new Error(i18n.global.t('errors.notificationsMarkError'));
     return await res.json();
   }
 
@@ -297,7 +477,7 @@ class ApiService {
       method: 'PUT',
       headers: this.getHeaders()
     });
-    if (!res.ok) throw new Error('Błąd oznaczania powiadomień');
+    if (!res.ok) throw new Error(i18n.global.t('errors.notificationsMarkError'));
     return await res.json();
   }
 
@@ -307,7 +487,74 @@ class ApiService {
       headers: this.getHeaders(),
       body: JSON.stringify(payload)
     });
-    if (!res.ok) throw new Error('Błąd tworzenia powiadomienia');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: i18n.global.t('errors.notificationCreateError') }));
+      throw new Error(err.message || i18n.global.t('errors.notificationCreateError'));
+    }
+    return await res.json();
+  }
+
+  async deleteNotification(id: number): Promise<{ success: boolean; unreadCount: number }> {
+    const res = await fetch(`${this.getBaseUrl()}/api/notifications/${id}`, {
+      method: 'DELETE',
+      headers: this.getHeaders()
+    });
+    if (!res.ok) throw new Error(i18n.global.t('errors.notificationDeleteError'));
+    return await res.json();
+  }
+
+  // --- ADMIN DASHBOARD & COUPONS ---
+  async getAdminDashboard(): Promise<AdminDashboardData> {
+    const res = await fetch(`${this.getBaseUrl()}/api/admin/dashboard`, {
+      headers: this.getHeaders()
+    });
+    if (!res.ok) throw new Error(i18n.global.t('errors.dashboardLoadError'));
+    return await res.json();
+  }
+
+  async getAdminCoupons(): Promise<CouponItem[]> {
+    const res = await fetch(`${this.getBaseUrl()}/api/admin/coupons`, {
+      headers: this.getHeaders()
+    });
+    if (!res.ok) throw new Error(i18n.global.t('errors.couponsLoadError'));
+    return await res.json();
+  }
+
+  async createAdminCoupon(payload: {
+    code: string;
+    description: string;
+    discountPercent?: number;
+    discountFixed?: number;
+    minOrderAmount?: number;
+    maxUses?: number | null;
+  }): Promise<CouponItem> {
+    const res = await fetch(`${this.getBaseUrl()}/api/admin/coupons`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: i18n.global.t('errors.couponCreateError') }));
+      throw new Error(err.message || i18n.global.t('errors.couponCreateError'));
+    }
+    return await res.json();
+  }
+
+  async toggleAdminCoupon(id: number): Promise<{ id: number; code: string; isActive: boolean }> {
+    const res = await fetch(`${this.getBaseUrl()}/api/admin/coupons/${id}/toggle`, {
+      method: 'PUT',
+      headers: this.getHeaders()
+    });
+    if (!res.ok) throw new Error(i18n.global.t('errors.couponUpdateError'));
+    return await res.json();
+  }
+
+  async deleteAdminCoupon(id: number): Promise<{ success: boolean }> {
+    const res = await fetch(`${this.getBaseUrl()}/api/admin/coupons/${id}`, {
+      method: 'DELETE',
+      headers: this.getHeaders()
+    });
+    if (!res.ok) throw new Error(i18n.global.t('errors.couponDeleteError'));
     return await res.json();
   }
 }

@@ -8,7 +8,7 @@
   >
     <div class="product-image-container position-relative overflow-hidden w-100 d-flex align-center justify-center">
       <v-img
-        :src="part.imageUrl"
+        :src="part.imageUrl || '/images/parts/generic-part.svg'"
         aspect-ratio="1"
         contain
         class="align-center w-100 h-100 pa-3"
@@ -17,6 +17,9 @@
           <div class="d-flex align-center justify-center fill-height">
             <v-progress-circular indeterminate color="primary"></v-progress-circular>
           </div>
+        </template>
+        <template #error>
+          <v-img src="/images/parts/generic-part.svg" contain class="w-100 h-100 pa-2"></v-img>
         </template>
       </v-img>
 
@@ -42,6 +45,25 @@
         ></v-icon>
         {{ part.stockQuantity > 0 ? `${part.stockQuantity} ${$t('common.pieces')}` : $t('common.outOfStock') }}
       </v-chip>
+
+      <div v-if="authStore.isAdmin" class="position-absolute bottom-0 right-0 ma-2 d-flex gap-1">
+        <v-btn
+          icon="mdi-pencil"
+          size="x-small"
+          color="secondary"
+          variant="flat"
+          :title="$t('common.edit')"
+          @click.stop="$emit('edit-part', part)"
+        ></v-btn>
+        <v-btn
+          icon="mdi-delete"
+          size="x-small"
+          color="error"
+          variant="flat"
+          :title="$t('common.delete')"
+          @click.stop="$emit('delete-part', part)"
+        ></v-btn>
+      </div>
     </div>
 
     <v-card-text class="flex-grow-1 pb-2">
@@ -103,6 +125,7 @@
           size="small"
           :variant="isWishlisted ? 'flat' : 'tonal'"
           :color="isWishlisted ? 'error' : 'grey-lighten-1'"
+          :title="isWishlisted ? $t('wishlist.tooltipRemove') : $t('wishlist.tooltipAdd')"
           @click.stop="toggleWishlist"
         >
           <v-icon :icon="isWishlisted ? 'mdi-heart' : 'mdi-heart-outline'"></v-icon>
@@ -128,10 +151,13 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { CarPart } from '@/types';
+import { useAuthStore } from '@/stores/authStore';
 import { useCartStore } from '@/stores/cartStore';
 import { useCatalogStore } from '@/stores/catalogStore';
 import { useSignalRStore } from '@/stores/signalrStore';
 import { useWishlistStore } from '@/stores/wishlistStore';
+
+const VAG_BRANDS = new Set(['volkswagen', 'vw', 'audi', 'skoda', 'seat', 'porsche', 'cupra']);
 
 const props = defineProps<{
   part: CarPart;
@@ -139,9 +165,12 @@ const props = defineProps<{
 
 defineEmits<{
   (e: 'view-details', part: CarPart): void;
+  (e: 'edit-part', part: CarPart): void;
+  (e: 'delete-part', part: CarPart): void;
 }>();
 
 const { t } = useI18n();
+const authStore = useAuthStore();
 const cartStore = useCartStore();
 const catalogStore = useCatalogStore();
 const signalrStore = useSignalRStore();
@@ -161,14 +190,22 @@ function toggleWishlist() {
 
 const isVehicleMatch = computed(() => {
   if (!catalogStore.selectedMake) return false;
-  const comp = props.part.compatibility.toLowerCase();
+  const comp = (props.part.compatibility || '').toLowerCase();
   if (comp.includes('uniwersaln')) return true;
   const make = catalogStore.selectedMake.toLowerCase();
   const isVw = make === 'volkswagen' || make === 'vw';
-  const matchesMake = comp.includes(make) || (isVw && (comp.includes('vw') || comp.includes('volkswagen')));
+  const isVag = VAG_BRANDS.has(make);
+  const matchesMake =
+    comp.includes(make) ||
+    (isVw && (comp.includes('vw') || comp.includes('volkswagen'))) ||
+    (isVag && comp.includes('vag'));
   if (!matchesMake) return false;
-  if (catalogStore.selectedModel && !comp.includes(catalogStore.selectedModel.toLowerCase())) {
-    return false;
+  if (catalogStore.selectedModel) {
+    const model = catalogStore.selectedModel.toLowerCase();
+    const baseToken = model.split(' ')[0];
+    if (!comp.includes(model) && !(isVag && comp.includes('vag') && baseToken.length >= 3 && comp.includes(baseToken))) {
+      return false;
+    }
   }
   return true;
 });
@@ -208,9 +245,5 @@ function addToCart() {
   -webkit-box-orient: vertical;
   overflow: hidden;
   min-height: 44px;
-}
-
-.gap-2 {
-  gap: 8px;
 }
 </style>

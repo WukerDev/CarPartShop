@@ -26,6 +26,7 @@
             class="px-3"
             clearable
             @keyup.enter="catalogStore.fetchParts"
+            @click:clear="catalogStore.setSearch('', true)"
           ></v-text-field>
           <v-btn
             color="primary"
@@ -89,7 +90,7 @@
         <v-btn
           color="primary"
           variant="flat"
-          to="/profile"
+          :to="authStore.isAuthenticated ? '/profile' : '/login'"
           prepend-icon="mdi-account-cog"
           rounded="lg"
           class="text-none font-weight-bold px-5 align-self-stretch align-self-sm-auto flex-shrink-0"
@@ -99,6 +100,7 @@
       </div>
     </v-sheet>
 
+    <!-- My Garage + VIN Decoder -->
     <v-card
       color="surface"
       class="vehicle-selector-card pa-4 pa-md-6 rounded-2xl mb-8 border"
@@ -110,7 +112,7 @@
             <v-icon icon="mdi-car-cog" color="black" size="24"></v-icon>
           </v-avatar>
           <div>
-            <div class="text-subtitle-1 font-weight-bold text-white d-flex align-center">
+            <div class="text-subtitle-1 font-weight-bold text-white d-flex align-center flex-wrap">
               {{ $t('catalog.vehicleSelectorTitle') }}
               <v-chip
                 v-if="catalogStore.hasVehicleSelected"
@@ -141,7 +143,7 @@
         </v-btn>
       </div>
 
-      <v-row dense class="align-center">
+      <v-row dense class="align-center mb-3">
         <v-col cols="12" sm="4">
           <v-select
             :model-value="catalogStore.selectedMake"
@@ -188,6 +190,62 @@
             :disabled="!catalogStore.selectedModel"
             @update:model-value="catalogStore.setVehicleYear($event)"
           ></v-select>
+        </v-col>
+      </v-row>
+
+      <v-divider class="my-3 border-opacity-25"></v-divider>
+
+      <!-- VIN Decoder Bar -->
+      <v-row dense class="align-center">
+        <v-col cols="12" md="6">
+          <div class="d-flex align-center gap-2">
+            <v-text-field
+              v-model="vinInput"
+              :label="$t('catalog.vinInputLabel')"
+              :placeholder="$t('catalog.vinPlaceholder')"
+              prepend-inner-icon="mdi-barcode-scan"
+              variant="outlined"
+              density="compact"
+              hide-details
+              rounded="lg"
+              maxlength="17"
+              clearable
+              @keyup.enter="handleDecodeVin"
+            ></v-text-field>
+            <v-btn
+              color="secondary"
+              variant="flat"
+              rounded="lg"
+              class="text-none font-weight-bold"
+              :loading="decodingVin"
+              :disabled="!vinInput || vinInput.trim().length < 17"
+              @click="handleDecodeVin"
+            >
+              {{ $t('catalog.vinDecodeBtn') }}
+            </v-btn>
+          </div>
+          <div v-if="vinError" class="text-caption text-error mt-1">{{ vinError }}</div>
+          <div v-if="catalogStore.decodedVinSummary" class="text-caption text-success mt-1 font-weight-bold">
+            <v-icon icon="mdi-check-decagram" size="14" class="mr-1"></v-icon>
+            {{ catalogStore.decodedVinSummary }}
+          </div>
+        </v-col>
+
+        <v-col v-if="catalogStore.sampleVins.length > 0" cols="12" md="6">
+          <div class="text-caption text-grey mb-1">{{ $t('catalog.vinSamplesLabel') }}</div>
+          <div class="d-flex flex-wrap gap-1">
+            <v-chip
+              v-for="sample in catalogStore.sampleVins"
+              :key="sample.vin"
+              size="x-small"
+              color="primary"
+              variant="outlined"
+              class="cursor-pointer font-weight-bold"
+              @click="applySampleVin(sample.vin)"
+            >
+              {{ sample.label }}
+            </v-chip>
+          </div>
         </v-col>
       </v-row>
     </v-card>
@@ -241,8 +299,9 @@
       </v-slide-group>
     </div>
 
+    <!-- Toolbar: Count, Sort, Max Price, In Stock, Add Part -->
     <v-row class="mb-4 align-center">
-      <v-col cols="12" sm="6" md="8">
+      <v-col cols="12" lg="4">
         <div class="text-subtitle-1 font-weight-bold text-white">
           {{ displayCategoryName }}
           <span class="text-caption text-grey font-weight-normal ml-2">
@@ -251,19 +310,37 @@
         </div>
       </v-col>
 
-      <v-col cols="12" sm="6" md="4" class="d-flex justify-end align-center">
-        <v-btn
-          v-if="authStore.isAdmin"
-          color="primary"
-          variant="flat"
-          prepend-icon="mdi-plus"
-          size="small"
+      <v-col cols="12" lg="8" class="d-flex flex-wrap justify-lg-end align-center gap-3">
+        <div style="min-width: 190px; max-width: 240px;" class="d-flex align-center gap-2">
+          <span class="text-caption text-grey text-no-wrap">
+            {{ catalogStore.maxPrice < 3000 ? $t('catalog.maxPriceLabel', { price: catalogStore.maxPrice }) : $t('catalog.allPricesLabel') }}
+          </span>
+          <v-slider
+            v-model="catalogStore.maxPrice"
+            :min="50"
+            :max="3000"
+            :step="50"
+            color="primary"
+            density="compact"
+            hide-details
+            style="min-width: 100px;"
+            @end="catalogStore.fetchParts()"
+          ></v-slider>
+        </div>
+
+        <v-select
+          :model-value="catalogStore.sortBy"
+          :items="sortOptions"
+          item-title="title"
+          item-value="value"
+          :label="$t('catalog.sortByLabel')"
+          variant="outlined"
+          density="compact"
+          hide-details
           rounded="lg"
-          class="mr-3 font-weight-bold text-none"
-          @click="openAddPartDialog"
-        >
-          {{ $t('catalog.addPartBtn') }}
-        </v-btn>
+          style="max-width: 210px; min-width: 170px;"
+          @update:model-value="catalogStore.setSortBy($event)"
+        ></v-select>
 
         <v-switch
           v-model="catalogStore.inStockOnly"
@@ -271,9 +348,36 @@
           :label="$t('catalog.inStockOnly')"
           density="compact"
           hide-details
+          @update:model-value="catalogStore.fetchParts()"
         ></v-switch>
+
+        <v-btn
+          v-if="authStore.isAdmin"
+          color="primary"
+          variant="flat"
+          prepend-icon="mdi-plus"
+          size="small"
+          rounded="lg"
+          class="font-weight-bold text-none"
+          @click="openAddPartDialog"
+        >
+          {{ $t('catalog.addPartBtn') }}
+        </v-btn>
       </v-col>
     </v-row>
+
+    <v-alert
+      v-if="catalogStore.error"
+      type="error"
+      variant="tonal"
+      class="mb-6 rounded-xl"
+      closable
+    >
+      {{ catalogStore.error }}
+      <template #append>
+        <v-btn size="small" variant="text" @click="catalogStore.fetchParts()">{{ $t('orders.refresh') }}</v-btn>
+      </template>
+    </v-alert>
 
     <div v-if="catalogStore.loading" class="catalog-grid">
       <div v-for="n in 10" :key="n" class="catalog-grid-cell">
@@ -294,6 +398,8 @@
         <ProductCard
           :part="part"
           @view-details="openDetails"
+          @edit-part="openEditPartDialog"
+          @delete-part="confirmDeletePart"
         />
       </div>
     </div>
@@ -316,39 +422,42 @@
       :part="selectedPart"
     />
 
-    <v-dialog v-model="addPartDialogOpen" max-width="650">
+    <!-- Add / Edit Part Modal (Admin) -->
+    <v-dialog v-model="partDialogOpen" max-width="650">
       <v-card color="surface" class="rounded-2xl pa-4" border>
         <v-card-title class="d-flex align-center justify-space-between pb-3 border-b">
           <div class="d-flex align-center">
-            <v-icon icon="mdi-plus-box" color="primary" class="mr-2" size="24"></v-icon>
-            <span class="text-subtitle-1 font-weight-bold text-white">{{ $t('catalog.addPartTitle') }}</span>
+            <v-icon :icon="editingPartId ? 'mdi-pencil-box' : 'mdi-plus-box'" color="primary" class="mr-2" size="24"></v-icon>
+            <span class="text-subtitle-1 font-weight-bold text-white">
+              {{ editingPartId ? $t('catalog.editPartTitle') : $t('catalog.addPartTitle') }}
+            </span>
           </div>
-          <v-btn icon="mdi-close" variant="text" size="small" @click="addPartDialogOpen = false"></v-btn>
+          <v-btn icon="mdi-close" variant="text" size="small" @click="partDialogOpen = false"></v-btn>
         </v-card-title>
 
         <v-card-text class="pt-4">
           <v-row dense>
             <v-col cols="12" sm="8">
               <v-text-field
-                v-model="newPartForm.name"
+                v-model="partForm.name"
                 :label="$t('catalog.partNameLabel')"
-                placeholder="np. Tarcze hamulcowe Brembo Xtra"
+                :placeholder="$t('catalog.partNamePlaceholder')"
                 variant="outlined"
                 density="compact"
               ></v-text-field>
             </v-col>
             <v-col cols="12" sm="4">
               <v-text-field
-                v-model="newPartForm.partNumber"
+                v-model="partForm.partNumber"
                 :label="$t('catalog.partNumberLabel')"
-                placeholder="np. BRE-09.9772.11"
+                :placeholder="$t('catalog.partNumberPlaceholder')"
                 variant="outlined"
                 density="compact"
               ></v-text-field>
             </v-col>
             <v-col cols="12" sm="6">
               <v-select
-                v-model="newPartForm.categoryId"
+                v-model="partForm.categoryId"
                 :items="catalogStore.categories"
                 item-title="name"
                 item-value="id"
@@ -359,16 +468,16 @@
             </v-col>
             <v-col cols="12" sm="6">
               <v-text-field
-                v-model="newPartForm.manufacturer"
+                v-model="partForm.manufacturer"
                 :label="$t('catalog.manufacturerLabel')"
-                placeholder="np. Brembo, Bosch, ATE"
+                :placeholder="$t('catalog.manufacturerPlaceholder')"
                 variant="outlined"
                 density="compact"
               ></v-text-field>
             </v-col>
             <v-col cols="12" sm="6">
               <v-text-field
-                v-model.number="newPartForm.price"
+                v-model.number="partForm.price"
                 type="number"
                 min="1"
                 step="0.01"
@@ -379,7 +488,7 @@
             </v-col>
             <v-col cols="12" sm="6">
               <v-text-field
-                v-model.number="newPartForm.stockQuantity"
+                v-model.number="partForm.stockQuantity"
                 type="number"
                 min="0"
                 :label="$t('catalog.stockQuantityLabel')"
@@ -389,18 +498,27 @@
             </v-col>
             <v-col cols="12">
               <v-text-field
-                v-model="newPartForm.compatibility"
+                v-model="partForm.imageUrl"
+                :label="$t('catalog.imageUrlLabel')"
+                :placeholder="$t('catalog.imageUrlPlaceholder')"
+                variant="outlined"
+                density="compact"
+              ></v-text-field>
+            </v-col>
+            <v-col cols="12">
+              <v-text-field
+                v-model="partForm.compatibility"
                 :label="$t('catalog.compatibilityLabel')"
-                placeholder="np. VW Golf VII, Audi A3 8V, Seat Leon III"
+                :placeholder="$t('catalog.compatibilityPlaceholder')"
                 variant="outlined"
                 density="compact"
               ></v-text-field>
             </v-col>
             <v-col cols="12">
               <v-textarea
-                v-model="newPartForm.description"
+                v-model="partForm.description"
                 :label="$t('catalog.descriptionLabel')"
-                placeholder="Szczegółowy opis techniczny części..."
+                :placeholder="$t('catalog.descriptionPlaceholder')"
                 variant="outlined"
                 density="compact"
                 rows="2"
@@ -411,7 +529,7 @@
 
         <v-card-actions class="pt-2 pb-1">
           <v-spacer></v-spacer>
-          <v-btn variant="text" color="grey" class="text-none" @click="addPartDialogOpen = false">
+          <v-btn variant="text" color="grey" class="text-none" @click="partDialogOpen = false">
             {{ $t('common.cancel') }}
           </v-btn>
           <v-btn
@@ -420,10 +538,32 @@
             class="text-none font-weight-bold px-5"
             rounded="lg"
             :loading="savingPart"
-            :disabled="!newPartForm.name || !newPartForm.partNumber || newPartForm.price <= 0"
-            @click="submitCreatePart"
+            :disabled="!partForm.name || !partForm.partNumber || partForm.price <= 0"
+            @click="submitPartForm"
           >
-            {{ $t('catalog.savePartBtn') }}
+            {{ editingPartId ? $t('catalog.updatePartBtn') : $t('catalog.savePartBtn') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- Delete Confirmation Dialog (Admin) -->
+    <v-dialog v-model="deleteDialogOpen" max-width="440">
+      <v-card color="surface" class="rounded-2xl pa-4" border>
+        <v-card-title class="text-subtitle-1 font-weight-bold text-white">
+          <v-icon icon="mdi-alert" color="error" class="mr-2"></v-icon>
+          {{ $t('catalog.deletePartBtn') }}
+        </v-card-title>
+        <v-card-text class="text-body-2 text-grey-lighten-1">
+          {{ $t('catalog.deletePartConfirm', { name: partToDelete?.name || '' }) }}
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer></v-spacer>
+          <v-btn variant="text" color="grey" class="text-none" @click="deleteDialogOpen = false">
+            {{ $t('common.cancel') }}
+          </v-btn>
+          <v-btn color="error" variant="flat" rounded="lg" class="text-none font-weight-bold" :loading="deletingPart" @click="executeDeletePart">
+            {{ $t('common.delete') }}
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -445,58 +585,40 @@ const { t } = useI18n();
 const authStore = useAuthStore();
 const catalogStore = useCatalogStore();
 const signalrStore = useSignalRStore();
+
 const detailsOpen = ref(false);
 const selectedPart = ref<CarPart | null>(null);
 
-const addPartDialogOpen = ref(false);
+const vinInput = ref('');
+const decodingVin = ref(false);
+const vinError = ref('');
+
+const partDialogOpen = ref(false);
+const editingPartId = ref<number | null>(null);
 const savingPart = ref(false);
-const newPartForm = ref({
+const partForm = ref({
   name: '',
   partNumber: '',
   categoryId: 1,
   manufacturer: '',
   price: 99.0,
   stockQuantity: 10,
+  imageUrl: '',
   compatibility: '',
   description: ''
 });
 
-function openAddPartDialog() {
-  if (catalogStore.categories.length > 0) {
-    newPartForm.value.categoryId = catalogStore.categories[0].id;
-  }
-  newPartForm.value.name = '';
-  newPartForm.value.partNumber = '';
-  newPartForm.value.manufacturer = '';
-  newPartForm.value.price = 99.0;
-  newPartForm.value.stockQuantity = 10;
-  newPartForm.value.compatibility = '';
-  newPartForm.value.description = '';
-  addPartDialogOpen.value = true;
-}
+const deleteDialogOpen = ref(false);
+const partToDelete = ref<CarPart | null>(null);
+const deletingPart = ref(false);
 
-async function submitCreatePart() {
-  if (!newPartForm.value.name || !newPartForm.value.partNumber || newPartForm.value.price <= 0) return;
-  savingPart.value = true;
-  try {
-    await catalogStore.createPart({
-      name: newPartForm.value.name,
-      partNumber: newPartForm.value.partNumber,
-      categoryId: newPartForm.value.categoryId,
-      manufacturer: newPartForm.value.manufacturer || 'OEM',
-      price: newPartForm.value.price,
-      stockQuantity: newPartForm.value.stockQuantity,
-      compatibility: newPartForm.value.compatibility || 'Uniwersalna',
-      description: newPartForm.value.description || newPartForm.value.name
-    });
-    signalrStore.addNotification('success', t('notifications.partCreatedSuccess'));
-    addPartDialogOpen.value = false;
-  } catch (err: any) {
-    signalrStore.addNotification('error', err.message || t('notifications.partCreatedError'));
-  } finally {
-    savingPart.value = false;
-  }
-}
+const sortOptions = computed(() => [
+  { value: 'name_asc', title: t('catalog.sortOptions.nameAsc') },
+  { value: 'price_asc', title: t('catalog.sortOptions.priceAsc') },
+  { value: 'price_desc', title: t('catalog.sortOptions.priceDesc') },
+  { value: 'rating_desc', title: t('catalog.sortOptions.ratingDesc') },
+  { value: 'newest', title: t('catalog.sortOptions.newest') }
+]);
 
 const displayCategoryName = computed(() => {
   if (!catalogStore.selectedCategoryId) {
@@ -510,12 +632,111 @@ onMounted(async () => {
   await Promise.all([
     catalogStore.fetchCategories(),
     catalogStore.fetchVehicleMakes(),
+    catalogStore.hydrateSavedVehicle(),
     catalogStore.fetchParts()
   ]);
-  if (catalogStore.selectedMake && catalogStore.vehicleModels.length === 0) {
-    await catalogStore.setVehicleMake(catalogStore.selectedMake);
-  }
 });
+
+async function handleDecodeVin() {
+  if (!vinInput.value || vinInput.value.trim().length < 17) return;
+  decodingVin.value = true;
+  vinError.value = '';
+  try {
+    const res = await catalogStore.decodeVinAndSelect(vinInput.value.trim());
+    signalrStore.addNotification('success', t('catalog.vinDecodedSuccess', { summary: res.summary }));
+  } catch (err: any) {
+    vinError.value = err.message || t('errors.vinDecodeError');
+  } finally {
+    decodingVin.value = false;
+  }
+}
+
+async function applySampleVin(vin: string) {
+  vinInput.value = vin;
+  await handleDecodeVin();
+}
+
+function openAddPartDialog() {
+  editingPartId.value = null;
+  partForm.value = {
+    name: '',
+    partNumber: '',
+    categoryId: catalogStore.categories[0]?.id ?? 1,
+    manufacturer: '',
+    price: 99.0,
+    stockQuantity: 10,
+    imageUrl: '',
+    compatibility: '',
+    description: ''
+  };
+  partDialogOpen.value = true;
+}
+
+function openEditPartDialog(part: CarPart) {
+  editingPartId.value = part.id;
+  partForm.value = {
+    name: part.name,
+    partNumber: part.partNumber,
+    categoryId: part.categoryId,
+    manufacturer: part.manufacturer,
+    price: part.price,
+    stockQuantity: part.stockQuantity,
+    imageUrl: part.imageUrl,
+    compatibility: part.compatibility,
+    description: part.description
+  };
+  partDialogOpen.value = true;
+}
+
+async function submitPartForm() {
+  if (!partForm.value.name || !partForm.value.partNumber || partForm.value.price <= 0) return;
+  savingPart.value = true;
+  try {
+    const payload = {
+      name: partForm.value.name.trim(),
+      partNumber: partForm.value.partNumber.trim(),
+      categoryId: partForm.value.categoryId,
+      manufacturer: partForm.value.manufacturer.trim() || 'OEM',
+      price: partForm.value.price,
+      stockQuantity: partForm.value.stockQuantity,
+      imageUrl: partForm.value.imageUrl.trim() || undefined,
+      compatibility: partForm.value.compatibility.trim() || t('catalog.defaultCompatibility'),
+      description: partForm.value.description.trim() || partForm.value.name.trim()
+    };
+
+    if (editingPartId.value) {
+      await catalogStore.updatePart(editingPartId.value, payload);
+      signalrStore.addNotification('success', t('notifications.partUpdatedSuccess'));
+    } else {
+      await catalogStore.createPart(payload);
+      signalrStore.addNotification('success', t('notifications.partCreatedSuccess'));
+    }
+    partDialogOpen.value = false;
+  } catch (err: any) {
+    signalrStore.addNotification('error', err.message || t('notifications.partCreatedError'));
+  } finally {
+    savingPart.value = false;
+  }
+}
+
+function confirmDeletePart(part: CarPart) {
+  partToDelete.value = part;
+  deleteDialogOpen.value = true;
+}
+
+async function executeDeletePart() {
+  if (!partToDelete.value) return;
+  deletingPart.value = true;
+  try {
+    await catalogStore.deletePart(partToDelete.value.id);
+    signalrStore.addNotification('success', t('notifications.partDeletedSuccess'));
+    deleteDialogOpen.value = false;
+  } catch (err: any) {
+    signalrStore.addNotification('error', err.message || t('errors.partDeleteError'));
+  } finally {
+    deletingPart.value = false;
+  }
+}
 
 function selectCategory(id: number | null) {
   catalogStore.setCategory(id);
@@ -527,10 +748,9 @@ function openDetails(part: CarPart) {
 }
 
 function resetFilters() {
-  catalogStore.searchQuery = '';
-  catalogStore.inStockOnly = false;
-  catalogStore.setCategory(null);
-  catalogStore.clearVehicleFilter();
+  vinInput.value = '';
+  vinError.value = '';
+  catalogStore.resetAllFilters();
 }
 </script>
 
@@ -563,8 +783,8 @@ function resetFilters() {
   z-index: 1;
 }
 
-.gap-4 {
-  gap: 16px;
+.cursor-pointer {
+  cursor: pointer;
 }
 
 .catalog-grid {
