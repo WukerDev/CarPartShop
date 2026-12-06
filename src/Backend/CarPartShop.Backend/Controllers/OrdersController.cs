@@ -128,7 +128,6 @@ public class OrdersController : ControllerBase
         if (dto.Items.Any(i => i.Quantity <= 0))
             return BadRequest(new { message = "Ilość każdej zamawianej części musi być większa od zera." });
 
-        // Merge duplicate part IDs to prevent stock-check bypass
         var consolidatedItems = dto.Items
             .GroupBy(i => i.PartId)
             .Select(g => new CreateOrderItemDto(g.Key, g.Sum(x => x.Quantity)))

@@ -4,12 +4,17 @@ using System.Security.Cryptography.X509Certificates;
 var builder = WebApplication.CreateBuilder(args);
 
 var configuredUrls = Environment.GetEnvironmentVariable("ASPNETCORE_URLS");
+var runningInContainer = string.Equals(
+    Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"),
+    "true",
+    StringComparison.OrdinalIgnoreCase);
+
 if (string.IsNullOrWhiteSpace(configuredUrls))
 {
     builder.WebHost.ConfigureKestrel(serverOptions =>
     {
         serverOptions.ListenAnyIP(5000);
-        if (!builder.Environment.IsDevelopment())
+        if (runningInContainer || !builder.Environment.IsDevelopment())
         {
             var devCert = GenerateDevCertificate();
             serverOptions.ListenAnyIP(80);

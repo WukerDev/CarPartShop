@@ -236,7 +236,6 @@ public class AuthController : ControllerBase
             return user;
         }
 
-        // Auto-provision local profile record for external Keycloak OIDC user
         var email = User.FindFirst(ClaimTypes.Email)?.Value
                     ?? User.FindFirst("email")?.Value
                     ?? $"{usernameLower}@autopartspro.pl";

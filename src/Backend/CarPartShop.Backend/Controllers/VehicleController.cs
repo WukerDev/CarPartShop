@@ -165,7 +165,6 @@ public class VehicleController : ControllerBase
             .Where(v => v.Make.Equals(detectedMake, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        // Match specific VDS hints for popular models before falling back to year range match
         string? vdsHint = vds switch
         {
             var s when s.Contains("AUZ") || s.StartsWith("ZZZAU") || s.Contains("5G") => "Golf",
